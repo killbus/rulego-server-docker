@@ -129,7 +129,10 @@ validate_lock() {
     (.abi.build | exact_keys(["host_mode", "plugin_mode", "host_flags", "plugin_flags", "host_ldflags", "plugin_ldflags", "host_workspace"])) and
     .abi.build.host_mode == "exe" and .abi.build.plugin_mode == "plugin" and
     .abi.build.host_flags == ["-trimpath"] and
-    .abi.build.plugin_flags == ["-trimpath", "-buildvcs=false"] and .abi.build.host_ldflags == [] and
+    .abi.build.plugin_flags == ["-trimpath", "-buildvcs=false"] and
+    ((.abi.build.host_ldflags == [] and .abi.rulego_server.release_version == "v1.0.0") or
+     .abi.build.host_ldflags == ["-X", ("github.com/rulego/rulego/server/internal/constants.ServerVersion=" +
+       (.abi.rulego_server.release_version | ltrimstr("v")))]) and
     .abi.build.plugin_ldflags == [] and .abi.build.host_workspace == "off" and
     (.distribution | exact_keys(["hosts", "recipe", "compatibility", "release"])) and
     (.distribution.hosts == [
@@ -152,7 +155,9 @@ validate_lock() {
     ([.distribution.recipe.files[].path] | unique | length) == (.distribution.recipe.files | length) and
     ([.distribution.recipe.files[] | .path as $p | ($p | test("^[A-Za-z0-9._/-]+$")) and ($p | startswith("/") | not) and ($p | contains("..") | not)] | all) and
     ([.distribution.recipe.files[].sha256 | sha256] | all) and
-    (.distribution.compatibility | exact_keys(["previous_sdk"])) and
+    (.distribution.compatibility | exact_keys(["previous_sdk", "previous_sdk_expectation", "previous_runtime"])) and
+    (.distribution.compatibility.previous_sdk_expectation == "load" or
+     .distribution.compatibility.previous_sdk_expectation == "incompatible") and
     (.distribution.compatibility.previous_sdk |
       exact_keys(["abi_id", "repository", "index_digest", "children"])) and
     (.distribution.compatibility.previous_sdk.abi_id | test("^abi-[0-9a-f]{64}$")) and
@@ -163,6 +168,13 @@ validate_lock() {
     (.distribution.compatibility.previous_sdk.children |
       (keys_unsorted | sort) == ([$root.abi.go.targets[].goarch] | sort)) and
     ([.distribution.compatibility.previous_sdk.children[] | digest] | all) and
+    (.distribution.compatibility.previous_runtime | exact_keys(["repository", "index_digest", "children"])) and
+    (.distribution.compatibility.previous_runtime.repository |
+      test("^ghcr\\.io/[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$")) and
+    (.distribution.compatibility.previous_runtime.index_digest | digest) and
+    (.distribution.compatibility.previous_runtime.children |
+      (keys_unsorted | sort) == ([$root.abi.go.targets[].goarch] | sort)) and
+    ([.distribution.compatibility.previous_runtime.children[] | digest] | all) and
     (.distribution.release | exact_keys(["state", "sdk_image", "runtime_image", "ci", "size_limits"])) and
     (.distribution.release.state == "measurement" or .distribution.release.state == "ready") and
     ([.distribution.release.sdk_image, .distribution.release.runtime_image] | all(test("^[a-z0-9]+([._-][a-z0-9]+)*$"))) and
@@ -301,6 +313,7 @@ render_sdk_env() {
       ["LINKER_VERSION", .toolchain.linker_version],
       ["SERVER_GO_MOD_SHA256", .rulego_server.go_mod_sha256],
       ["SERVER_GO_SUM_SHA256", .rulego_server.go_sum_sha256],
+      ["SERVER_VERSION", (.rulego_server.release_version | ltrimstr("v"))],
       ["CORE_MODULE", .rulego_core.module],
       ["CORE_VERSION", .rulego_core.version],
       ["HOST_MODE", .build.host_mode],
@@ -320,14 +333,23 @@ render_sdk_env() {
 render_compatibility_sdk() {
   local arch=${1:?compatibility SDK architecture is required}
   jq -ec --arg arch "${arch}" '
+    .distribution.compatibility.previous_sdk_expectation as $expectation |
+    .distribution.compatibility.previous_runtime as $runtime |
     .distribution.compatibility.previous_sdk as $sdk |
     $sdk.children[$arch] as $child |
     if $child == null then error("unsupported compatibility SDK architecture")
     else {
       abi_id: $sdk.abi_id,
+      expectation: $expectation,
       index_digest: $sdk.index_digest,
       child_digest: $child,
       reference: ($sdk.repository + "@" + $child)
+      ,runtime: {
+        index_reference: ($runtime.repository + "@" + $runtime.index_digest),
+        index_digest: $runtime.index_digest,
+        child_digest: $runtime.children[$arch],
+        reference: ($runtime.repository + "@" + $runtime.children[$arch])
+      }
     }
     end
   ' "${lock}" || die "unsupported compatibility SDK architecture: ${arch}"

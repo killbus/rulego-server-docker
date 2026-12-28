@@ -36,12 +36,9 @@ The image runs as UID/GID `65532:65532`, exposes TCP port 9090, uses
 [`plugin-abi.lock`](plugin-abi.lock) is the host distributor's single machine
 authority for the Plugin ABI. It owns the exact Go and native toolchains,
 Linux targets, glibc floor, RuleGo Server and Core revisions, module graph,
-build inputs, image names, and release policy. The current
-contract uses Go 1.25.0, `CGO_ENABLED=1`, glibc 2.34 or newer, RuleGo Server
-release `v1.0.0` at source revision
-`45d1a6c4e1af594d7319dd11df9fa58bd48fd0e0`, and RuleGo Core
-`v1.0.0`. The source revision is the commit
-peeled from that formal release tag; the ABI ID additionally identifies the
+build inputs, image names, release policy, and per-architecture image-size
+ceilings. The locked Server source revision is the commit peeled from its
+formal release tag; the ABI ID additionally identifies the
 complete build contract, while an OCI digest identifies the resulting image.
 
 The ownership chain is:
@@ -74,12 +71,11 @@ include `ai/agent`. The same ABI-compatible plugin loads in any of the three run
 Each host gets two public names, because one name cannot be a promise and an address at the same
 time:
 
-- the canonical name `rulego-server:v1.0.0-<host>-r<recipe12>-<packaging commit, first 12>` is won
+- the canonical name `rulego-server:<release_version>-<host>-r<recipe12>-<packaging commit, first 12>` is won
   by one build and never moved. First-writer applies: a rerun of the same commit re-wins the same
   name and can compare equal to its own content, and any new commit or recipe arrives under a name
   nobody has spent.
-- the alias `rulego-server:v1.0.0-plugin`, `rulego-server:v1.0.0-ai-plugin` or
-  `rulego-server:v1.0.0-all-plugin` is the human-level name.
+- the alias `rulego-server:<release_version>-<host>` is the human-level name.
   It moves, and only through `scripts/promote-runtime-aliases.sh`, after the canonical build it will
   point at has been verified.
   Within one `release_version` it means "the newest verified build of this release line"; it cannot
@@ -262,12 +258,47 @@ contracts, Plugin ABI rules, manifest validation, index assembly, and injected
 failures. The native command uses a job-local registry, consumes the SDK by
 digest, exports the
 matching host rootfs, builds all three runtime hosts, verifies their `ai/agent`
-component difference, loads a host-owned ABI probe in each, proves
+component difference, loads a host-owned ABI probe in each, saves and reads back
+its synthetic rule, and verifies `myPlugins/upper` output before and after restart. It proves
 wrong-architecture, wrong-ABI, and missing-libc failures, and records image
 sizes. The release record stores runtime digests under `.runtime.plugin`,
 `.runtime["ai-plugin"]`, and `.runtime["all-plugin"]`. Business-plugin repositories consume the SDK digest and own their
 artifact compatibility checks. Ordinary push and pull-request runs neither
 request package-write permission nor move images between jobs.
+
+The previous-generation check declares its outcome in
+`.distribution.compatibility.previous_sdk_expectation`: `load` promises that
+the previous SDK probe loads, executes and survives restart on every candidate
+host. `incompatible` declares an unsupported predecessor whose pinned SDK
+manifest must identify both a different ABI and a different Go toolchain. The
+candidate does not load that historical probe; each host's evidence records
+`previous_sdk_check.status=not-run` with reason
+`declared-toolchain-incompatibility`, and the compatibility record names both
+Go versions. This declaration makes no claim about runtime rejection behavior.
+Go does not guarantee a recoverable error when loading a plugin built by a
+different toolchain.
+
+For either policy, the probe source, Go directive, core module and checksums
+come from the pinned previous SDK. That probe must load, execute and survive
+restart on the pinned `previous_runtime`. Every candidate host still requires
+the new SDK probe to load, execute and survive restart, alongside the existing
+wrong-architecture, wrong-ABI and missing-libc checks. A compatible installation
+consists of a host and plugin set with matching ABI contracts.
+
+Host version injection is an ABI build input. New release lines require the
+exact `-X github.com/rulego/rulego/server/internal/constants.ServerVersion=<version>`
+flags in `.abi.build.host_ldflags`; the native gate checks both CLI and API
+reporting. Build time stays `unknown` so the build clock does not enter the bytes.
+The v1.0.0 baseline may retain its historical empty flags.
+
+The verification workflow's `discover=true` mode runs
+`scripts/discover-plugin-abi.sh <arch>` on native runners using the lock's
+immutable SDK base.
+This separate path verifies source/tag/file hashes and selected core identity,
+then uploads module-list/graph hashes and native compiler/linker/libc measurements.
+It exits before generating an SDK context or ABI manifest and cannot stage or
+publish. Normal source preparation always checks exact graph equality, including in
+`measurement` state. A successful discovery run is not ABI or release evidence.
 
 The lock is release-ready only after a maintainer reviews a successful
 candidate size report, records positive ceilings, and reruns the full matrix.
@@ -296,7 +327,10 @@ the last build that passed, which is the property a moving name has to have to b
 Two runtime casts were published before per-build canonical names existed, and the alias promotion
 above took their only names. [The backfill workflow](.github/workflows/plugin-abi-backfill.yml)
 gives them the names the naming function produces for the packaging revision each image carries in
-its own config, from `plugin-abi-backfill.json`. A cast that labels a recipe other than the one
+its own config, from `plugin-abi-backfill.json`. The plan pins `naming_contract_revision`,
+whose archived lock, renderer and recipe files define these historical names. Current
+lock changes do not change that release or recipe, and the report records the naming
+contract revision. A cast that labels a recipe other than the one
 its name would carry is refused; the pre-split casts that carry no recipe label are exactly what
 the plan names. It is dispatch-only and its `apply` input must be
 `true` to write; a dispatch with `apply=false` re-derives everything and touches nothing. Every

@@ -5,11 +5,12 @@
 # moving alias has already gone on to a newer build.
 #
 # The plan lists digests, not names to invent. Every name is recomputed here from the packaging
-# revision the image itself carries, and an entry is refused unless:
+# revision the image itself carries and the committed naming contract pinned by the plan.
+# An entry is refused unless:
 #
 #   * its digest and revision are well formed and the revision is a commit of this checkout;
 #   * the bytes at that digest carry that same revision in their own child config;
-#   * those bytes label the same product version the current lock releases;
+#   * those bytes label the same product version the historical naming contract releases;
 #   * those bytes do not label a recipe other than the one the naming function names them with
 #     (casts cut before the recipe split carry no recipe label at all);
 #   * the planned name equals what `render tags` derives for that revision, and the alias it was
@@ -56,17 +57,35 @@ if [[ ${mode} == check || ${mode} == apply ]]; then
   require_command docker
 fi
 
-release_version=$(jq -er '.abi.rulego_server.release_version' "${repository_root}/plugin-abi.lock")
-runtime_image=$(jq -er '.distribution.release.runtime_image' "${repository_root}/plugin-abi.lock")
-recipe_id=$(jq -er '.recipe_id' "${repository_root}/plugin-abi.lock")
-locked_hosts=$(jq -r '.distribution.hosts[].id' "${repository_root}/plugin-abi.lock" | sort -u | paste -sd, -)
+require_command git tar jq
+jq -e '.schema_version == 2 and (.naming_contract_revision | type == "string")' "${plan}" >/dev/null \
+  || die 'backfill plan needs schema 2 and a naming contract revision'
+contract_revision=$(jq -er '.naming_contract_revision' "${plan}")
+[[ ${contract_revision} =~ ^[0-9a-f]{40}$ ]] || die 'naming contract revision is not 40 hex'
+git -C "${repository_root}" cat-file -e "${contract_revision}^{commit}" 2>/dev/null \
+  || die 'naming contract revision is not a commit of this checkout'
+mkdir -p "${repository_root}/tmp"
+contract_root=$(mktemp -d "${repository_root}/tmp/backfill-contract.XXXXXX")
+trap 'rm -rf -- "${contract_root}"' EXIT
+git -C "${repository_root}" archive "${contract_revision}" | tar -xf - -C "${contract_root}"
+contract_lock=${contract_root}/plugin-abi.lock
+jq -e '.schema_version == 2' "${contract_lock}" >/dev/null \
+  || die 'naming contract must contain the recipe-aware lock schema'
+# Historical validation needs its own schema and recipe files as well as its lock.
+# Candidate rendering derives names even when this historical snapshot was measuring;
+# registry checks below remain mandatory before any name can be written.
+release_version=$(jq -er '.abi.rulego_server.release_version' "${contract_lock}")
+runtime_image=$(jq -er '.distribution.release.runtime_image' "${contract_lock}")
+recipe_id=$(jq -er '.recipe_id' "${contract_lock}")
+locked_hosts=$(jq -r '.distribution.hosts[].id' "${contract_lock}" | sort -u | paste -sd, -)
 
 # `cast_config_label` and `index_annotation` come from lib.sh, which needs the same reads to date a
 # published generation; a second copy here would be a second thing to keep correct.
 
 derive_names() {
   local revision=${1:?packaging revision is required} host=${2:?host id is required}
-  PLUGIN_ABI_NAME_REVISION="${revision}" "${script_dir}/plugin-abi.sh" render tags \
+  PLUGIN_ABI_LOCK="${contract_lock}" PLUGIN_ABI_NAME_REVISION="${revision}" \
+    bash "${contract_root}/scripts/plugin-abi.sh" render tags --candidate \
     | jq -er --arg h "${host}" '{canonical: .runtime[$h].canonical, alias: .runtime[$h].alias}'
 }
 
@@ -84,7 +103,7 @@ for ((index = 0; index < count; index += 1)); do
 
   [[ ${digest} =~ ^sha256:[0-9a-f]{64}$ ]] || die "entry ${host}: the digest is not a sha256"
   [[ ${revision} =~ ^[0-9a-f]{40}$ ]] || die "entry ${host}: the packaging revision is not 40 hex"
-  [[ ,${locked_hosts}, == *",${host},"* ]] || die "entry ${host}: not a host of the current lock"
+  [[ ,${locked_hosts}, == *",${host},"* ]] || die "entry ${host}: not a host of the naming contract"
   git cat-file -e "${revision}^{commit}" 2>/dev/null \
     || die "entry ${host}: that revision is not a commit of this checkout"
 
@@ -125,7 +144,7 @@ for ((index = 0; index < count; index += 1)); do
   fi
   [[ ${cast_release} == "${release_version}" ]] \
     || die "entry ${host}: those bytes are release ${cast_release}, the contract releases ${release_version}"
-  # The name this plan mints carries the current recipe fragment. Casts cut before the recipe split
+  # The name this plan mints carries the historical recipe fragment. Casts cut before the recipe split
   # carry no recipe label, so for them the name is the naming function's answer for the revision, which
   # is the whole basis of this plan. A cast that does carry a recipe label has to agree with the lock:
   # otherwise the name would claim a recipe the bytes themselves contradict.
@@ -176,8 +195,8 @@ entries_json=$(json_array "${actions[@]}")
 # null. Only `post-write` may claim what a name resolves to now.
 if [[ ${mode} == apply ]]; then stage=pre-write; else stage=read-only; fi
 jq -n --arg mode "${mode}" --arg plan "${plan##*/}" --arg stage "${stage}" \
-  --argjson entries "${entries_json}" \
-  '{mode:$mode, plan:$plan, stage:$stage, entries:$entries}' | jq -S '.' > "${record}"
+  --arg naming "${contract_revision}" --argjson entries "${entries_json}" \
+  '{mode:$mode, plan:$plan, naming_contract_revision:$naming, stage:$stage, entries:$entries}' | jq -S '.' > "${record}"
 
 if [[ ${mode} != apply ]]; then
   log "$(jq -r '[.entries[].action] | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "${record}")"
@@ -225,8 +244,8 @@ merged=$(jq -n --argjson a "${entries_json}" --argjson r "${results_json}" \
 [[ $(jq '.entries | length' <<<"${merged}") == "${count}" ]] \
   || die 'internal: a written name was not read back'
 jq -n --arg mode "${mode}" --arg plan "${plan##*/}" --arg stage post-write \
-  --argjson merged "${merged}" \
-  '{mode:$mode, plan:$plan, stage:$stage, entries:$merged.entries}' | jq -S '.' > "${record}"
+  --arg naming "${contract_revision}" --argjson merged "${merged}" \
+  '{mode:$mode, plan:$plan, naming_contract_revision:$naming, stage:$stage, entries:$merged.entries}' | jq -S '.' > "${record}"
 if [[ $(jq -r '[.entries[] | select(.digest_matches | not)] | length' "${record}") != 0 ]]; then
   jq -r '.entries[] | select(.digest_matches | not) | "entry \(.host): \(.canonical_ref) does not resolve to these bytes"' \
     "${record}" >&2

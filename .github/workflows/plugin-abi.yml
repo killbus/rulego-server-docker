@@ -1,6 +1,12 @@
 name: Verify RuleGo Plugin ABI images
 
 on:
+  workflow_dispatch:
+    inputs:
+      discover:
+        description: Measure source graph/native inputs only; cannot publish or prove ABI compatibility
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -100,6 +106,7 @@ jobs:
 
   native:
     name: Native ${{ matrix.goarch }} SDK/runtime verification
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.discover }}
     needs: contract
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -131,4 +138,27 @@ jobs:
         with:
           name: plugin-abi-${{ matrix.goarch }}
           path: tmp/plugin-abi-${{ matrix.goarch }}.json
+          if-no-files-found: error
+
+  discovery:
+    name: Discover native ${{ matrix.goarch }} inputs (not ABI verification)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.discover }}
+    needs: contract
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.contract.outputs.matrix) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Discover graph and native toolchain without constructing images
+        run: scripts/discover-plugin-abi.sh "${{ matrix.goarch }}"
+      - name: Upload measurements (never publication evidence)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: plugin-abi-discovery-${{ matrix.goarch }}
+          path: tmp/plugin-abi-discovery-${{ matrix.goarch }}
           if-no-files-found: error
