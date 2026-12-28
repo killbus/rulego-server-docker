@@ -20,9 +20,14 @@ trap 'rm -rf -- "${test_root}"' EXIT
 mkdir -p "${test_root}/bin" "${test_root}/registry"
 # shellcheck source=tests/helpers.sh
 source "${repository_root}/tests/helpers.sh"
-ready_lock_file=${test_root}/ready.lock
-ready_lock "${repository_root}/plugin-abi.lock" "${ready_lock_file}"
-export PLUGIN_ABI_LOCK=${ready_lock_file}
+naming_revision=$(jq -er '.naming_contract_revision' plugin-abi-backfill.json)
+mkdir -p "${test_root}/naming"
+git archive "${naming_revision}" | tar -xf - -C "${test_root}/naming"
+naming_lock=${test_root}/naming/plugin-abi.lock
+historical_tags() {
+  PLUGIN_ABI_LOCK="${naming_lock}" PLUGIN_ABI_NAME_REVISION="$1" \
+    bash "${test_root}/naming/scripts/plugin-abi.sh" render tags --candidate
+}
 
 die() {
   printf '%s\n' "$1" >&2
@@ -39,7 +44,7 @@ repo=ghcr.io/killbus/rulego-server
 # need to assume to test the gate.
 revision=$(git rev-parse HEAD)
 [[ ${revision} =~ ^[0-9a-f]{40}$ ]] || die 'no commit to build a plan from'
-tags=$(PLUGIN_ABI_NAME_REVISION="${revision}" ./scripts/plugin-abi.sh render tags)
+tags=$(historical_tags "${revision}")
 host=plugin
 # `render tags` yields `<image>:<tag>` per name, so the tag is split off before the repository is
 # prepended. Getting this wrong puts the image name in the tag twice, which is exactly the shape a
@@ -56,8 +61,8 @@ cast_digest=sha256:$(printf 'c%.0s' {1..64})
 other_digest=sha256:$(printf 'f%.0s' {1..64})
 child_digest=sha256:$(printf 'd%.0s' {1..64})
 config_digest=sha256:$(printf 'e%.0s' {1..64})
-release_version=$(jq -er '.abi.rulego_server.release_version' plugin-abi.lock)
-recipe_id=$(jq -er '.recipe_id' plugin-abi.lock)
+release_version=$(jq -er '.abi.rulego_server.release_version' "${naming_lock}")
+recipe_id=$(jq -er '.recipe_id' "${naming_lock}")
 
 # `docker buildx imagetools inspect` resolves through files, and `create` records its arguments so a
 # later case can assert that nothing was written, or that exactly one write happened with the plan's
@@ -136,8 +141,9 @@ register_cast() {
 
 # write_plan <canonical-tag> <digest> <revision> <alias-tag> <host> <repository>
 write_plan() {
-  jq -cn --arg c "$1" --arg d "$2" --arg r "$3" --arg a "$4" --arg h "$5" --arg repo "$6" '
-    {schema_version: 1,
+  jq -cn --arg c "$1" --arg d "$2" --arg r "$3" --arg a "$4" --arg h "$5" --arg repo "$6" \
+    --arg naming "${naming_revision}" '
+    {schema_version: 2, naming_contract_revision: $naming,
      entries: [{host: $h, digest: $d, packaging_revision: $r,
                canonical_ref: ($repo + ":" + $c), displaced_alias: ($repo + ":" + $a)}]}'     >"${test_root}/plan.json"
 }
@@ -240,7 +246,7 @@ expect_refusal 'invented name' 'the naming function produces'
 write_plan "${canonical_tag}" "${cast_digest}" "${revision}" "${alias_tag}" "${host}" ghcr.io/killbus/elsewhere
 expect_refusal 'wrong repository' 'publishes nothing'
 write_plan "${canonical_tag}" "${cast_digest}" "${revision}" "${alias_tag}" not-a-host "${repo}"
-expect_refusal 'host outside the lock' 'not a host of the current lock'
+expect_refusal 'host outside the lock' 'not a host of the naming contract'
 write_plan "${canonical_tag}" not-a-digest "${revision}" "${alias_tag}" "${host}" "${repo}"
 expect_refusal 'malformed digest' 'not a sha256'
 write_plan "${canonical_tag}" "${cast_digest}" "$(printf '0%.0s' {1..40})" "${alias_tag}" "${host}" "${repo}"
@@ -308,7 +314,8 @@ printf '%s\n' \
   "$(jq -cn --arg h "${ai_host}" --arg d "${ai_cast}" --arg r "${revision}" \
      --arg c "${ai_canonical}" --arg a "${ai_alias_ref}" \
      '{host: $h, digest: $d, packaging_revision: $r, canonical_ref: $c, displaced_alias: $a}')" \
-  | jq -sc '{schema_version: 1, entries: .}' >"${test_root}/plan.json"
+  | jq -sc --arg naming "${naming_revision}" \
+      '{schema_version: 2, naming_contract_revision: $naming, entries: .}' >"${test_root}/plan.json"
 status=0
 : >"${MOCK_WRITES}"
 out=$(PLUGIN_ABI_BACKFILL_APPLY=1 run_writer apply 2>&1) || status=$?
@@ -369,7 +376,7 @@ derivation=$(PLUGIN_ABI_BACKFILL_PLAN=plugin-abi-backfill.json \
 jq -r '.entries[] | [.host, .packaging_revision, .canonical_ref, .displaced_alias] | @tsv' \
   plugin-abi-backfill.json >"${test_root}/committed-rows.tsv"
 while IFS=$'\t' read -r entry_host entry_revision entry_canonical entry_alias; do
-  derived=$(PLUGIN_ABI_NAME_REVISION="${entry_revision}" ./scripts/plugin-abi.sh render tags)
+  derived=$(historical_tags "${entry_revision}")
   entry_want=$(jq -er --arg h "${entry_host}" '.runtime[$h].canonical' <<<"${derived}")
   [[ ${entry_canonical} == *":${entry_want#*:}" ]] ||
     die "committed plan: ${entry_host} names something the function does not produce"
@@ -377,6 +384,36 @@ while IFS=$'\t' read -r entry_host entry_revision entry_canonical entry_alias; d
   [[ ${entry_alias} == *":${entry_alias_want#*:}" ]] ||
     die "committed plan: ${entry_host} was not displaced from the alias its revision implies"
 done <"${test_root}/committed-rows.tsv"
+
+# Changing the active release/recipe must not rename old casts. A disposable
+# checkout shares only the read-only object database; the writer sees a rotated
+# current lock and still derives the exact same historical coordinates.
+mkdir -p "${test_root}/rotated"
+cp -R scripts "${test_root}/rotated/scripts"
+printf 'gitdir: %s\n' "$(git rev-parse --absolute-git-dir)" >"${test_root}/rotated/.git"
+jq '.abi.rulego_server.release_version="v9.9.9" |
+    .recipe_id=("recipe-" + ("f" * 64)) |
+    .distribution.release.runtime_image="different-runtime" | .distribution.hosts=[]' \
+  plugin-abi.lock >"${test_root}/rotated/plugin-abi.lock"
+PLUGIN_ABI_LOCK="${test_root}/rotated/plugin-abi.lock" \
+  PLUGIN_ABI_BACKFILL_PLAN="${repository_root}/plugin-abi-backfill.json" \
+  PLUGIN_ABI_BACKFILL_RECORD="${test_root}/rotated.json" GITHUB_REPOSITORY_OWNER=killbus \
+  bash "${test_root}/rotated/scripts/backfill-runtime-canonicals.sh" derivation-only
+cmp <(jq -S '.entries' "${test_root}/committed.json") <(jq -S '.entries' "${test_root}/rotated.json")
+
+write_plan "${canonical_tag}" "${cast_digest}" "${revision}" "${alias_tag}" "${host}" "${repo}"
+for bad_revision in missing "$(printf '0%.0s' {1..40})" \
+                    6f0ff8ab591c0a93b23a396c5f3547ee6e3e6b46; do
+  jq --arg revision "${bad_revision}" '.naming_contract_revision=$revision' \
+    "${test_root}/plan.json" >"${test_root}/bad-plan.json"
+  mv "${test_root}/bad-plan.json" "${test_root}/plan.json"
+  case ${bad_revision} in
+    missing) needle='naming contract revision is not 40 hex' ;;
+    000*) needle='naming contract revision is not a commit' ;;
+    *) needle='recipe-aware lock schema' ;;
+  esac
+  expect_refusal 'invalid naming contract' "${needle}"
+done
 duplicates=$(jq -r '[.entries[].canonical_ref] | length' plugin-abi-backfill.json)
 unique=$(jq -r '[.entries[].canonical_ref] | unique | length' plugin-abi-backfill.json)
 (( duplicates == unique )) || die 'the committed plan names one target twice'

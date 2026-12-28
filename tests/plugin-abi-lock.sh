@@ -59,14 +59,14 @@ jq -e --arg revision "$(jq -er '.abi.rulego_server.revision' plugin-abi.lock)" \
   echo 'image annotations must name the source revision the lock records' >&2
   exit 1
 }
-jq -e '."io.rulego.abi.platform" == "linux/arm64" and ."io.rulego.server.release" == "v1.0.0" and
-  ."org.opencontainers.image.version" == "v1.0.0-plugin" and has("io.rulego.abi.platforms") == false' \
+jq -e '."io.rulego.abi.platform" == "linux/arm64" and ."io.rulego.server.release" == "v1.1.0" and
+  ."org.opencontainers.image.version" == "v1.1.0-plugin" and has("io.rulego.abi.platforms") == false' \
   <<<"$(scripts/plugin-abi.sh render metadata plugin-runtime arm64 plugin)" >/dev/null
 grep -Fxq 'LINKER_COMMAND=ld' <(scripts/plugin-abi.sh render sdk-env amd64)
 grep -Fxq 'LINKER_IDENTITY=GNU\ ld' <(scripts/plugin-abi.sh render sdk-env amd64)
 grep -Fxq 'GOFLAGS=-mod=readonly' <(scripts/plugin-abi.sh render sdk-env amd64)
 grep -Fxq 'PLUGIN_FLAGS=-trimpath\ -buildvcs=false' <(scripts/plugin-abi.sh render sdk-env amd64)
-jq -e '.version == "v1.0.0" and .asset.name == "rulego-server-linux-amd64.tar.gz"' \
+jq -e '.version == "v1.1.0" and .asset.name == "rulego-server-linux-amd64.tar.gz"' \
   <<<"$(scripts/plugin-abi.sh render editor)" >/dev/null
 jq -e '.runtime_image == "rulego-server" and
   .hosts == [
@@ -75,9 +75,9 @@ jq -e '.runtime_image == "rulego-server" and
     {"id":"all-plugin","tags":["with_all"],"tag_suffix":"-all-plugin"}
   ]' \
   <<<"$(scripts/plugin-abi.sh render ci)" >/dev/null
-jq -e '.rulego_server.release_version == "v1.0.0" and
-  .rulego_server.revision == "45d1a6c4e1af594d7319dd11df9fa58bd48fd0e0" and
-  .rulego_core.version == "v1.0.0"' \
+jq -e '.rulego_server.release_version == "v1.1.0" and
+  .rulego_server.revision == "ad83cf7206caa55ef289345f9020819a726d002c" and
+  .rulego_core.version == "v1.0.1"' \
   <<<"$(scripts/plugin-abi.sh render build amd64)" >/dev/null
 if scripts/plugin-abi.sh render sdk-env amd64 |
   grep -Eq '^(HOST_ID|HOST_TAGS|HOST_VARIANTS|SERVER_REVISION|PLUGIN_WORKSPACE)='; then
@@ -85,7 +85,7 @@ if scripts/plugin-abi.sh render sdk-env amd64 |
   exit 1
 fi
 jq -e '."io.rulego.host" == "ai-plugin" and
-  ."org.opencontainers.image.version" == "v1.0.0-ai-plugin"' \
+  ."org.opencontainers.image.version" == "v1.1.0-ai-plugin"' \
   <<<"$(scripts/plugin-abi.sh render metadata plugin-runtime amd64 ai-plugin)" >/dev/null
 # The compatibility render is graded against whatever record the lock carries, not against digests copied
 # into this file. The record now rotates on its own, so a test that pinned its bytes would go red on every
@@ -181,12 +181,12 @@ recipe_tag=$(jq -er '.recipe_id | sub("^recipe-"; "") | .[0:12]' plugin-abi.lock
 jq -e --arg abi_id "${abi_id}" --arg recipe "${recipe_tag}" '
   .sdk == ("rulego-plugin-sdk:" + $abi_id + "-r" + $recipe) and
   .runtime == {
-    "plugin":    {canonical:("rulego-server:v1.0.0-plugin-r" + $recipe + "-111111111111"),
-                  alias:"rulego-server:v1.0.0-plugin"},
-    "ai-plugin": {canonical:("rulego-server:v1.0.0-ai-plugin-r" + $recipe + "-111111111111"),
-                  alias:"rulego-server:v1.0.0-ai-plugin"},
-    "all-plugin": {canonical:("rulego-server:v1.0.0-all-plugin-r" + $recipe + "-111111111111"),
-                   alias:"rulego-server:v1.0.0-all-plugin"}
+    "plugin":    {canonical:("rulego-server:v1.1.0-plugin-r" + $recipe + "-111111111111"),
+                  alias:"rulego-server:v1.1.0-plugin"},
+    "ai-plugin": {canonical:("rulego-server:v1.1.0-ai-plugin-r" + $recipe + "-111111111111"),
+                  alias:"rulego-server:v1.1.0-ai-plugin"},
+    "all-plugin": {canonical:("rulego-server:v1.1.0-all-plugin-r" + $recipe + "-111111111111"),
+                   alias:"rulego-server:v1.1.0-all-plugin"}
   }
 ' <<<"${tags}" >/dev/null
 

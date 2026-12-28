@@ -16,5 +16,6 @@
     }
   ],
   "reason": "These runtime casts were published before per-build canonical names existed, and they lost their only name when a release promoted the aliases onto names that do. Each canonical name below is what the naming function produces for the packaging revision the image itself carries, and the product version inside that name is the version the cast labels in its own config, so the write creates a name and moves nothing.",
-  "schema_version": 1
+  "schema_version": 2,
+  "naming_contract_revision": "e4d48a74c9e253fdbc50e504d2900e5fd453fcb2"
 }

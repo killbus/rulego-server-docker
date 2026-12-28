@@ -30,11 +30,11 @@ for argument in "$@"; do
   previous=${argument}
 done
 url=${*: -1}
-if [[ ${url} == */releases/tags/v1.0.0 ]]; then
-  jq -n --arg sha "${MOCK_ARCHIVE_SHA}" '{tag_name:"v1.0.0",draft:false,prerelease:false,assets:[{
+if [[ ${url} == */releases/tags/"${MOCK_EDITOR_VERSION}" ]]; then
+  jq -n --arg sha "${MOCK_ARCHIVE_SHA}" --arg version "${MOCK_EDITOR_VERSION}" '{tag_name:$version,draft:false,prerelease:false,assets:[{
     name:"rulego-server-linux-amd64.tar.gz",
     digest:("sha256:" + $sha),
-    browser_download_url:"https://github.com/rulego/rulego/releases/download/v1.0.0/rulego-server-linux-amd64.tar.gz"
+    browser_download_url:("https://github.com/rulego/rulego/releases/download/" + $version + "/rulego-server-linux-amd64.tar.gz")
   }]}' >"${output}"
 else
   cp -- "${MOCK_ARCHIVE}" "${output}"
@@ -47,6 +47,7 @@ run_fetch() {
   env PATH="${test_root}/bin:${PATH}" \
     MOCK_ARCHIVE="${MOCK_ARCHIVE:-${test_root}/editor.tar.gz}" \
     MOCK_ARCHIVE_SHA="${archive_sha}" \
+    MOCK_EDITOR_VERSION="$(jq -er '.distribution.recipe.editor_payload.version' "${test_root}/lock.json")" \
     PLUGIN_ABI_LOCK="${test_root}/lock.json" \
     scripts/fetch-plugin-editor.sh "${test_root}/output"
 }

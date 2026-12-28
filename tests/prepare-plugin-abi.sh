@@ -13,7 +13,9 @@ trap 'rm -rf -- "${test_root}"' EXIT
 mkdir -p "${test_root}/bin" "${test_root}/source/server" "${test_root}/build" "${test_root}/editor"
 printf '<html>locked editor</html>\n' >"${test_root}/editor/index.html"
 
-printf 'module github.com/rulego/rulego/server\n\ngo 1.25.0\n' >"${test_root}/source/server/go.mod"
+go_version=$(jq -er '.abi.go.version' plugin-abi.lock)
+printf '%s\n' "${go_version}" >"${test_root}/go-version"
+printf 'module github.com/rulego/rulego/server\n\ngo %s\n' "${go_version}" >"${test_root}/source/server/go.mod"
 : >"${test_root}/source/server/go.sum"
 printf 'config\n' >"${test_root}/source/server/config.conf"
 printf '{}\n' >"${test_root}/source/server/node_pool.json"
@@ -79,7 +81,7 @@ case "$*" in
     ;;
 esac
 case "$*" in
-  'env GOVERSION') printf 'go1.25.0\n' ;;
+  'env GOVERSION') printf 'go%s\n' "$(cat "${fake_root}/go-version")" ;;
   'mod download all')
     printf 'resolver-only mutation\n' >>go.sum
     printf '%s\n' "$PWD" >"${fake_root}/resolver-path"
@@ -132,7 +134,7 @@ run_prepare() {
     FAKE_RULEGO_SOURCE="${test_root}/source" \
     FAKE_RULEGO_REVISION="${RUN_REVISION:-${revision}}" \
     FAKE_RULEGO_RELEASE_REVISION="${RUN_RELEASE_REVISION:-${revision}}" \
-    scripts/prepare-plugin-abi.sh amd64
+    scripts/prepare-plugin-abi.sh amd64 "$@"
 }
 
 run_prepare >/dev/null
@@ -267,6 +269,48 @@ bad_id="abi-$(jq -S -c '.abi' "${test_root}/bad-stale.json" | sha256sum | awk '{
 jq --arg id "${bad_id}" '.abi_id = $id' "${test_root}/bad-stale.json" >"${test_root}/bad.json"
 run_bad_lock() { RUN_LOCK="${test_root}/bad.json" run_prepare; }
 expect_atomic_failure 'module-graph mismatch' run_bad_lock
+
+# The explicit native discovery mode may report an unknown graph, but must not
+# replace the strict context or produce evidence accepted by the publisher.
+cat >"${test_root}/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ $1 == run ]]; shift
+if [[ $* == *--entrypoint* ]]; then
+  printf 'amd64\n12.2.0\nGNU ld 2.40\nglibc 2.36\n'; exit
+fi
+environment=() directory=''
+while (($#)); do
+  case $1 in
+    --rm) shift ;;
+    --env) environment+=("$2"); shift 2 ;;
+    --workdir) directory=$2; shift 2 ;;
+    --platform|--user|--volume) shift 2 ;;
+    *) shift; break ;;
+  esac
+done
+cd "${directory}"
+env "${environment[@]}" "$@"
+EOF
+chmod +x "${test_root}/bin/docker"
+discover() {
+  GITHUB_ACTIONS=true GITHUB_SHA=1111111111111111111111111111111111111111 \
+  PLUGIN_ABI_GO_IMAGE="$(jq -r '.abi.native.sdk_base' "${test_root}/lock.json")" \
+  RUN_LOCK="${test_root}/bad.json" run_prepare --discover "${test_root}/discovery"
+}
+discover >/dev/null
+jq -e --arg graph "$(sha256sum "${test_root}/module-graph.txt" | awk '{print $1}')" '
+  .kind == "discovery-only" and .module_graph.graph_sha256 == $graph and
+  .native.cc_version == "12.2.0" and (has("abi_id") | not) and (has("sdk") | not)
+' "${test_root}/discovery/discovery.json" >/dev/null
+[[ ! -e ${test_root}/discovery/plugin-abi.json && ! -e ${test_root}/discovery/build.env ]]
+[[ $(cat "${output}/sentinel") == preserve ]]
+expect_atomic_failure 'discovery cannot stage' env GITHUB_ACTIONS=true PLUGIN_ABI_STAGE=true \
+  scripts/prepare-plugin-abi.sh amd64 --discover "${test_root}/invalid-discovery"
+grep -Fq 'graph discovery cannot stage or publish' "${test_root}/stderr"
+expect_atomic_failure 'discovery needs CI' env -u GITHUB_ACTIONS \
+  scripts/prepare-plugin-abi.sh amd64 --discover "${test_root}/invalid-discovery"
+grep -Fq 'graph discovery runs only in GitHub Actions' "${test_root}/stderr"
 
 # Two preparations of the same lock must yield byte-identical context
 # metadata. The fake source tree is restamped and rechmodded between the runs,

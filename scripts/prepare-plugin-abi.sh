@@ -7,9 +7,23 @@ repository_root=$(cd -- "${script_dir}/.." && pwd)
 # shellcheck source=scripts/lib.sh
 source "${script_dir}/lib.sh"
 
-[[ $# == 1 ]] || die 'usage: scripts/prepare-plugin-abi.sh <amd64|arm64>'
+[[ $# == 1 || ( $# == 3 && $2 == --discover ) ]] ||
+  die 'usage: scripts/prepare-plugin-abi.sh <amd64|arm64> [--discover <evidence-directory>]'
 arch=$1
+discovery_output=${3:-}
 build_json=$("${script_dir}/plugin-abi.sh" render build "${arch}")
+if [[ -n ${discovery_output} ]]; then
+  [[ ${GITHUB_ACTIONS:-} == true ]] || die 'graph discovery runs only in GitHub Actions'
+  [[ ${PLUGIN_ABI_STAGE:-false} == false && ${PLUGIN_ABI_PUBLISH:-false} == false ]] ||
+    die 'graph discovery cannot stage or publish'
+  [[ ${PLUGIN_ABI_GO_IMAGE:-} == $(jq -er '.native.sdk_base' <<<"${build_json}") ]] ||
+    die 'graph discovery requires the locked SDK base image'
+  case $(uname -m):${arch} in
+    x86_64:amd64|aarch64:arm64) ;;
+    *) die 'graph discovery requires a native runner' ;;
+  esac
+  [[ ! -e ${discovery_output} ]] || die 'graph discovery output already exists'
+fi
 require_command git jq sha256sum tar
 if [[ -n ${PLUGIN_ABI_GO_IMAGE:-} ]]; then
   require_command docker
@@ -54,8 +68,10 @@ abi_relative=${manifest_path#/}
 mkdir -p "${sdk_source}" "${context}/manifest" "${gomodcache_root}/go/pkg/mod" \
   "${stage_root}/usr/local/bin" "${stage_root}/$(dirname -- "${abi_relative}")" \
   "${stage}/gocache" "${stage}/home"
-editor_fetcher=${PLUGIN_ABI_EDITOR_FETCHER:-${script_dir}/fetch-plugin-editor.sh}
-"${editor_fetcher}" "${context}/runtime/editor"
+if [[ -z ${discovery_output} ]]; then
+  editor_fetcher=${PLUGIN_ABI_EDITOR_FETCHER:-${script_dir}/fetch-plugin-editor.sh}
+  "${editor_fetcher}" "${context}/runtime/editor"
+fi
 
 git init -q "${checkout}"
 git -C "${checkout}" remote add origin "${repository}"
@@ -120,8 +136,6 @@ run_go "${resolver_dir}" list -m all | LC_ALL=C sort >"${context}/manifest/modul
 run_go "${resolver_dir}" mod graph | LC_ALL=C sort >"${context}/manifest/module-graph.txt"
 actual_list_sha=$(sha256_file "${context}/manifest/module-list.txt")
 actual_graph_sha=$(sha256_file "${context}/manifest/module-graph.txt")
-[[ ${actual_list_sha} == "${list_sha}" && ${actual_graph_sha} == "${graph_sha}" ]] \
-  || die "RuleGo module graph digest mismatch: list expected=${list_sha} found=${actual_list_sha}; graph expected=${graph_sha} found=${actual_graph_sha}"
 
 run_go "${resolver_dir}" list -m -json all >"${stage}/selected.json"
 jq -se 'map(select(.Replace != null)) == []' "${stage}/selected.json" >/dev/null \
@@ -137,6 +151,34 @@ run_go "${resolver_dir}" list -m -f "${module_identity_template}" all \
   || die 'RuleGo server go.mod changed during module resolution'
 [[ $(sha256_file "${server_dir}/go.sum") == "${go_sum_sha}" ]] \
   || die 'RuleGo server go.sum changed during module resolution'
+
+if [[ -n ${discovery_output} ]]; then
+  # This early exit emits measurements, never an SDK context or ABI assertion.
+  # Normal builds always take the strict equality check below, including when
+  # release.state=measurement (which relaxes size ceilings only).
+  native=$(docker run --rm --platform "linux/${arch}" --entrypoint bash \
+    "${PLUGIN_ABI_GO_IMAGE}" -ceu '
+      printf "%s\n" "$(go env GOHOSTARCH)" "$(gcc -dumpfullversion)"
+      ld --version | head -1
+      getconf GNU_LIBC_VERSION
+    ')
+  [[ $(head -1 <<<"${native}") == "${arch}" ]] || die 'SDK discovery architecture mismatch'
+  jq -S -n --argjson source "$(jq '.rulego_server' <<<"${build_json}")" \
+    --arg sdk "${PLUGIN_ABI_GO_IMAGE}" --arg arch "${arch}" --arg go "${actual_go_version}" \
+    --arg list "${actual_list_sha}" --arg graph "${actual_graph_sha}" --arg native "${native}" \
+    --arg revision "${GITHUB_SHA:?GITHUB_SHA is required}" \
+    --slurpfile selected "${stage}/selected.json" '
+    {kind:"discovery-only", packaging_revision:$revision, source:$source, sdk_base:$sdk,
+     architecture:$arch, go_version:$go, module_graph:{list_sha256:$list, graph_sha256:$graph},
+     native:($native | split("\n") | {goarch:.[0], cc_version:.[1], linker:.[2], libc:.[3]}),
+     selected_modules:$selected}' >"${context}/manifest/discovery.json"
+  mkdir -p "$(dirname -- "${discovery_output}")"
+  mv -- "${context}/manifest" "${discovery_output}"
+  log "discovered native inputs for linux/${arch}; no ABI image or publishable evidence produced"
+  exit 0
+fi
+[[ ${actual_list_sha} == "${list_sha}" && ${actual_graph_sha} == "${graph_sha}" ]] \
+  || die "RuleGo module graph digest mismatch: list expected=${list_sha} found=${actual_list_sha}; graph expected=${graph_sha} found=${actual_graph_sha}"
 
 "${script_dir}/plugin-abi.sh" render manifest >"${context}/manifest/plugin-abi.json"
 "${script_dir}/plugin-abi.sh" render sdk-env "${arch}" >"${context}/manifest/build.env"

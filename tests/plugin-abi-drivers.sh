@@ -78,6 +78,64 @@ grep -Fq "legacy_abi_id=\$(jq -er '.abi_id' <<<\"\${compatibility_json}\")" scri
 grep -Fq "legacy_sdk_ref=\$(jq -er '.reference' <<<\"\${compatibility_json}\")" scripts/plugin-abi-build.sh
 grep -Fq '"${legacy_sdk_ref}" . "/output/legacy-sdk-probe-${arch}.so"' scripts/plugin-abi-build.sh
 grep -Fq 'load "${runtime_ref}" "${arch}" "${work}/sdk-output/legacy-sdk-probe-${arch}.so"' scripts/plugin-abi-build.sh
+grep -Fq 'if [[ ${legacy_expectation} == load ]]; then' "${build}"
+grep -Fq 'assert_previous_sdk_policy "${legacy_expectation}" "${work}/legacy-probe/manifest.json"' "${build}"
+grep -Fq 'previous_sdk_check:$previous_sdk_check' "${build}"
+grep -Fq 'previous_go_version:$previous_go, candidate_go_version:$candidate_go' "${build}"
+policy_line=$(grep -n '^assert_previous_sdk_policy ' "${build}" | cut -d: -f1)
+previous_load_line=$(grep -n 'load "${legacy_runtime_ref}"' "${build}" | cut -d: -f1)
+((policy_line < previous_load_line && previous_load_line < rootfs_line)) || {
+  echo 'previous contract validation and old-runtime positive control must precede candidate hosts' >&2
+  exit 1
+}
+# Execute the real per-host policy branch with a fake verifier. Text matching
+# alone cannot prove the incompatible branch avoids loading historical bytes.
+mkdir "${test_root}/previous-check"
+sed -n '/^  if \[\[ ${legacy_expectation} == load \]\]; then$/,/^  fi$/p' \
+  "${build}" >"${test_root}/previous-check/branch.sh"
+[[ -s ${test_root}/previous-check/branch.sh ]] || {
+  echo 'previous SDK policy branch was not found' >&2
+  exit 1
+}
+cat >"${test_root}/previous-check/verify-plugin-runtime.sh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+printf '%s\n' "$@" >"${FAKE_PREVIOUS_CALLS}"
+if [[ ${FAKE_PREVIOUS_FAILURE:-false} == true ]]; then
+  echo 'simulated previous load failure' >&2
+  exit 23
+fi
+EOF
+chmod +x "${test_root}/previous-check/verify-plugin-runtime.sh"
+previous_host_check() {
+  FAKE_PREVIOUS_CALLS="${test_root}/previous-check/calls" bash -c '
+    set -Eeuo pipefail
+    script_dir=$1 legacy_expectation=$2 work=$1
+    arch=amd64 host_id=plugin runtime_ref=pinned-candidate
+    legacy_go=1.25.12 candidate_go=1.26.12
+    log() { printf "%s\n" "$*" >&2; }
+    source "${script_dir}/branch.sh"
+    printf "%s\n" "${legacy_runtime_result}"
+  ' -- "${test_root}/previous-check" "$1"
+}
+previous_host_check incompatible >"${test_root}/previous-check/result" 2>"${test_root}/previous-check/log"
+[[ ! -e ${test_root}/previous-check/calls ]] || {
+  echo 'incompatible predecessor unexpectedly invoked the runtime verifier' >&2
+  exit 1
+}
+jq -e '. == {status:"not-run",reason:"declared-toolchain-incompatibility"}' \
+  "${test_root}/previous-check/result" >/dev/null
+grep -Fq 'status=not-run reason=declared-toolchain-incompatibility' "${test_root}/previous-check/log"
+previous_host_check load >"${test_root}/previous-check/result"
+printf '%s\n' load pinned-candidate amd64 \
+  "${test_root}/previous-check/sdk-output/legacy-sdk-probe-amd64.so" >"${test_root}/previous-check/expected"
+cmp "${test_root}/previous-check/expected" "${test_root}/previous-check/calls"
+jq -e '. == {status:"passed",operation:"load-invoke-restart"}' "${test_root}/previous-check/result" >/dev/null
+FAKE_PREVIOUS_FAILURE=true expect_failure 'simulated previous load failure' previous_host_check load
+[[ ! -s ${test_root}/stdout ]] || {
+  echo 'failed predecessor load emitted a successful result' >&2
+  exit 1
+}
 if grep -Eq 'legacy_sdk_ref=.*rulego-plugin-sdk:|compatibility\.previous_sdk\.repository.*:' scripts/plugin-abi-build.sh; then
   echo 'legacy compatibility probe uses a mutable tag instead of a digest pin' >&2
   exit 1

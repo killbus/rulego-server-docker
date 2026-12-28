@@ -209,6 +209,24 @@ assert_reproducible_tree() {
   [[ -z ${reason} ]] || die "unreproducible build context entry; ${reason}"
 }
 
+assert_previous_sdk_policy() {
+  local expectation=$1 manifest=$2 previous_abi=$3 candidate_abi=$4 candidate_go=$5 previous_go
+  [[ ${expectation} == load || ${expectation} == incompatible ]] \
+    || die 'previous SDK expectation must be load or incompatible'
+  jq -e --arg abi "${previous_abi}" '.abi_id == $abi' "${manifest}" >/dev/null \
+    || die 'previous SDK manifest identity differs from pinned ABI'
+  previous_go=$(jq -er '.abi.go.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' "${manifest}") \
+    || die 'previous SDK manifest has no valid Go toolchain version'
+  [[ ${candidate_go} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || die 'candidate has no valid Go toolchain version'
+  if [[ ${expectation} == incompatible ]]; then
+    # This is a declaration supported by immutable contract inputs, not a
+    # runtime rejection claim. Known cross-toolchain bytes are never loaded.
+    [[ ${previous_abi} != "${candidate_abi}" && ${previous_go} != "${candidate_go}" ]] \
+      || die 'incompatible predecessor requires different ABI and Go toolchain'
+  fi
+}
+
 assert_elf_glibc_max() {
   local elf=${1:?ELF path is required}
   local maximum_allowed=${2:?maximum GLIBC version is required}

@@ -9,6 +9,60 @@ source "${script_dir}/lib.sh"
 
 require_command docker jq curl readelf sha256sum
 
+runtime_failure() {
+  local phase=$1 identity=$2 container=$3 work=$4 classification=unclassified state
+  docker logs "${container}" >"${work}/failure.log" 2>&1 || true
+  if grep -Fq 'fatal error: runtime: no plugin module data' "${work}/failure.log"; then
+    classification=fatal-no-plugin-module-data
+  elif grep -Fq 'fatal error:' "${work}/failure.log"; then
+    classification=runtime-fatal
+  elif grep -Fq 'plugin was built with a different version of package' "${work}/failure.log"; then
+    classification=go-package
+  elif grep -Eqi 'load plugin=.*error=' "${work}/failure.log"; then
+    classification=loader
+  fi
+  state=$(docker inspect --format '{{json .State}}' "${container}" |
+    jq -c '{running:.Running,status:.Status,exitCode:.ExitCode,oomKilled:.OOMKilled}') || state=unavailable
+  log "runtime-probe phase=${phase} outcome=failed ${identity} classification=${classification} state=${state}"
+  cat "${work}/failure.log" >&2
+}
+
+runtime_probe() {
+  local port=$1 work=$2 stage=$3 result
+  local route="http://127.0.0.1:${port}/api/v1/rules/abi-probe"
+  if [[ ${stage} == before-restart ]]; then
+    cat >"${work}/probe.json" <<'EOF'
+{
+  "ruleChain": {"id": "abi-probe", "name": "ABI execution probe", "root": true},
+  "metadata": {
+    "firstNodeIndex": 0,
+    "nodes": [
+      {"id": "upper", "type": "myPlugins/upper", "configuration": {}},
+      {"id": "end", "type": "end", "configuration": {}}
+    ],
+    "connections": [{"fromId": "upper", "toId": "end", "type": "Success"}]
+  }
+}
+EOF
+    curl --fail --silent --show-error --max-time 10 -X POST \
+      -H 'Content-Type: application/json' --data-binary "@${work}/probe.json" \
+      "${route}" >/dev/null || die 'ABI probe save failed'
+  fi
+  # Read the persisted definition again after restart, without saving it again.
+  curl --fail --silent --show-error --max-time 10 "${route}" >"${work}/probe-readback.json" \
+    || die "ABI probe read-back failed ${stage}"
+  jq -e --slurpfile expected "${work}/probe.json" '
+    .ruleChain.id == $expected[0].ruleChain.id and
+    .metadata.firstNodeIndex == $expected[0].metadata.firstNodeIndex and
+    (.metadata.nodes | map({id, type, configuration})) == $expected[0].metadata.nodes and
+    .metadata.connections == $expected[0].metadata.connections
+  ' "${work}/probe-readback.json" >/dev/null || die "ABI probe definition changed ${stage}"
+  result=$(curl --fail --silent --show-error --max-time 10 -X POST \
+    -H 'Content-Type: text/plain' --data-binary "abi probe ${stage} 42" \
+    "${route}/execute/ABI_PROBE") || die "ABI probe execution failed ${stage}"
+  [[ ${result} == "ABI PROBE ${stage^^} 42" ]] || die "ABI probe output mismatch ${stage}"
+}
+
 runtime_load() {
   local expectation=${1:?load expectation is required}
   local image=${2:?runtime image is required}
@@ -19,6 +73,11 @@ runtime_load() {
   [[ -f ${plugin} ]] || die "plugin not found: ${plugin}"
 
   local work container volume port response process_pid process_uid process_gid
+  local expected_version=${PLUGIN_ABI_SERVER_VERSION:-} rejection=${PLUGIN_ABI_REJECTION_KIND:-loader}
+  [[ ${rejection} == loader || ${rejection} == go-package ]] || die 'unknown rejection kind'
+  local identity
+  identity="expectation=${expectation} arch=${arch} image=${image} probe=$(basename -- "${plugin}") sha256=$(sha256_file "${plugin}") rejection=${rejection}"
+  log "runtime-probe phase=start ${identity}"
   mkdir -p "${repository_root}/tmp"
   work=$(mktemp -d "${repository_root}/tmp/plugin-runtime.XXXXXX")
   container="rulego-plugin-${arch}-$$"
@@ -28,6 +87,10 @@ runtime_load() {
   cp -- "${plugin}" "${work}/plugins/plugin.so"
   docker volume create "${volume}" >/dev/null
   retry_command 4 2 docker pull --platform "linux/${arch}" "${image}" >/dev/null
+  if [[ -n ${expected_version} ]]; then
+    [[ $(docker run --rm --platform "linux/${arch}" "${image}" -v) == \
+       "rulego-server ${expected_version} (built unknown)" ]] || die 'runtime CLI version differs from the lock'
+  fi
   docker run -d --platform "linux/${arch}" --name "${container}" -p 127.0.0.1::9090 \
     --mount "type=volume,source=${volume},target=/app/data" \
     --mount "type=bind,source=${work}/plugins,target=/app/data/plugins,readonly" "${image}" >/dev/null
@@ -39,18 +102,29 @@ runtime_load() {
     if [[ $(docker inspect -f '{{.State.Running}}' "${container}") != true ]]; then break; fi
     sleep 0.2
   done
-  [[ -s ${response} ]] || { docker logs "${container}" >&2; die 'RuleGo component API did not become ready'; }
+  [[ -s ${response} ]] || {
+    runtime_failure initial-start "${identity}" "${container}" "${work}"
+    die 'RuleGo component API did not become ready'
+  }
+  log "runtime-probe phase=ready stage=before-restart ${identity}"
   process_pid=$(docker inspect --format '{{.State.Pid}}' "${container}")
   process_uid=$(ps -o uid= -p "${process_pid}" | awk '{print $1}')
   process_gid=$(ps -o gid= -p "${process_pid}" | awk '{print $1}')
   [[ ${process_uid} == 65532 && ${process_gid} == 65532 ]] || die 'runtime process identity is not UID/GID 65532:65532'
+  if [[ -n ${expected_version} ]]; then
+    curl --fail --silent "http://127.0.0.1:${port}/api/v1/version" |
+      jq -e --arg version "${expected_version}" '.version == $version' >/dev/null ||
+      die 'runtime API version differs from the lock'
+  fi
 
   if [[ ${expectation} == load ]]; then
     jq -e '.nodes | any(.type == "myPlugins/upper")' "${response}" >/dev/null \
-      || { docker logs "${container}" >&2; die 'ABI probe did not register'; }
+      || { runtime_failure initial-registration "${identity}" "${container}" "${work}"; die 'ABI probe did not register'; }
     if docker logs "${container}" 2>&1 | grep -Eqi 'load plugin=.*error='; then
       die 'runtime logged a plugin load error for the ABI probe'
     fi
+    runtime_probe "${port}" "${work}" before-restart
+    log "runtime-probe phase=restart ${identity}"
     docker rm -f "${container}" >/dev/null
     docker run -d --platform "linux/${arch}" --name "${container}" -p 127.0.0.1::9090 \
       --mount "type=volume,source=${volume},target=/app/data" \
@@ -59,17 +133,32 @@ runtime_load() {
     : >"${response}"
     for _ in $(seq 1 100); do
       if curl --fail --silent "http://127.0.0.1:${port}/api/v1/components" >"${response}"; then break; fi
+      if [[ $(docker inspect -f '{{.State.Running}}' "${container}") != true ]]; then break; fi
       sleep 0.2
     done
+    [[ -s ${response} ]] || {
+      runtime_failure restart-start "${identity}" "${container}" "${work}"
+      die 'RuleGo component API did not become ready after runtime restart'
+    }
+    log "runtime-probe phase=ready stage=after-restart ${identity}"
     jq -e '.nodes | any(.type == "myPlugins/upper")' "${response}" >/dev/null \
-      || { docker logs "${container}" >&2; die 'ABI probe did not register after runtime restart'; }
+      || { runtime_failure restart-registration "${identity}" "${container}" "${work}"; die 'ABI probe did not register after runtime restart'; }
+    if docker logs "${container}" 2>&1 | grep -Eqi 'load plugin=.*error='; then
+      die 'runtime logged a plugin load error after restart'
+    fi
+    runtime_probe "${port}" "${work}" after-restart
   else
     jq -e '(.nodes | any(.type == "myPlugins/upper")) | not' "${response}" >/dev/null \
       || die 'incompatible ABI probe unexpectedly registered'
     docker logs "${container}" >"${work}/runtime.log" 2>&1
     grep -Eqi 'load plugin=.*error=' "${work}/runtime.log" \
       || die 'incompatible ABI probe was not rejected with a loader diagnostic'
+    if [[ ${rejection} == go-package ]]; then
+      grep -Eqi 'plugin was built with a different version of package' "${work}/runtime.log" ||
+        die 'previous SDK probe rejection was not a Go package/toolchain mismatch'
+    fi
   fi
+  log "runtime-probe phase=pass ${identity}"
 }
 
 runtime_component() {

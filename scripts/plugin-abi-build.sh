@@ -184,13 +184,34 @@ legacy_abi_id=$(jq -er '.abi_id' <<<"${compatibility_json}")
 legacy_sdk_index=$(jq -er '.index_digest' <<<"${compatibility_json}")
 legacy_sdk_child=$(jq -er '.child_digest' <<<"${compatibility_json}")
 legacy_sdk_ref=$(jq -er '.reference' <<<"${compatibility_json}")
+legacy_expectation=$(jq -er '.expectation' <<<"${compatibility_json}")
+legacy_runtime_ref=$(jq -er '.runtime.reference' <<<"${compatibility_json}")
+legacy_runtime_index=$(jq -er '.runtime.index_reference' <<<"${compatibility_json}")
+docker buildx imagetools inspect "${legacy_runtime_index}" --format '{{json .Manifest}}' >"${work}/legacy-runtime-index.json"
+jq -e --arg arch "${arch}" --argjson expected "$(jq '.runtime' <<<"${compatibility_json}")" '
+  .digest == $expected.index_digest and
+  [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] == [$expected.child_digest]
+' "${work}/legacy-runtime-index.json" >/dev/null || die 'previous runtime platform digest mismatch'
+retry_command 4 2 docker pull --platform "${platform}" "${legacy_runtime_ref}" >/dev/null
+docker image inspect "${legacy_runtime_ref}" --format '{{json .Config.Labels}}' |
+  jq -e --arg abi "${legacy_abi_id}" '."io.rulego.abi.id" == $abi' >/dev/null ||
+  die 'previous runtime does not identify the previous SDK ABI'
+"${script_dir}/prepare-compatibility-probe.sh" "${legacy_sdk_ref}" "${arch}" "${legacy_abi_id}" "${work}/legacy-probe"
+candidate_go=$(jq -er '.go.version' <<<"${build_json}")
+assert_previous_sdk_policy "${legacy_expectation}" "${work}/legacy-probe/manifest.json" \
+  "${legacy_abi_id}" "${abi_id}" "${candidate_go}"
+legacy_go=$(jq -er '.abi.go.version' "${work}/legacy-probe/manifest.json")
 docker run --rm --platform "${platform}" \
-  --volume "${probe_source}:/workspace:ro" --volume "${work}/sdk-output:/output" \
+  --volume "${work}/legacy-probe/source:/workspace:ro" --volume "${work}/sdk-output:/output" \
   "${legacy_sdk_ref}" . "/output/legacy-sdk-probe-${arch}.so"
 jq -e --arg abi "${legacy_abi_id}" --arg platform "${platform}" \
   '.abi_id==$abi and .platform==$platform' \
   "${work}/sdk-output/legacy-sdk-probe-${arch}.so.abi.json" >/dev/null
-assert_elf_glibc_max "${work}/sdk-output/legacy-sdk-probe-${arch}.so" "${libc_minimum}"
+assert_elf_glibc_max "${work}/sdk-output/legacy-sdk-probe-${arch}.so" \
+  "$(jq -er '.abi.native.minimum_version' "${work}/legacy-probe/manifest.json")"
+# The previous SDK/runtime remains a positive control regardless of whether
+# this candidate supports loading plugins from that generation.
+"${script_dir}/verify-plugin-runtime.sh" load "${legacy_runtime_ref}" "${arch}" "${work}/sdk-output/legacy-sdk-probe-${arch}.so"
 
 cp -- "${work}/sdk-output/sdk-probe-${arch}.so" "${work}/wrong-arch.so"
 if [[ ${arch} == amd64 ]]; then
@@ -290,8 +311,19 @@ while IFS=$'\t' read -r host_id host_tags; do
   log "${arch} ${host_id} runtime child digest reproduced: ${runtime_child}"
 
   "${script_dir}/verify-plugin-runtime.sh" filesystem "${runtime_ref}" "${arch}" >"${work}/runtime-uncompressed-${host_id}.txt"
-  "${script_dir}/verify-plugin-runtime.sh" load "${runtime_ref}" "${arch}" "${work}/sdk-output/sdk-probe-${arch}.so"
-  "${script_dir}/verify-plugin-runtime.sh" load "${runtime_ref}" "${arch}" "${work}/sdk-output/legacy-sdk-probe-${arch}.so"
+  expected_version=''
+  if jq -e '.build.host_ldflags | length > 0' <<<"${build_json}" >/dev/null; then
+    expected_version=$(jq -er '.rulego_server.release_version | ltrimstr("v")' <<<"${build_json}")
+  fi
+  PLUGIN_ABI_SERVER_VERSION="${expected_version}" \
+    "${script_dir}/verify-plugin-runtime.sh" load "${runtime_ref}" "${arch}" "${work}/sdk-output/sdk-probe-${arch}.so"
+  if [[ ${legacy_expectation} == load ]]; then
+    "${script_dir}/verify-plugin-runtime.sh" load "${runtime_ref}" "${arch}" "${work}/sdk-output/legacy-sdk-probe-${arch}.so"
+    legacy_runtime_result='{"status":"passed","operation":"load-invoke-restart"}'
+  else
+    legacy_runtime_result='{"status":"not-run","reason":"declared-toolchain-incompatibility"}'
+    log "previous-sdk-check arch=${arch} host=${host_id} image=${runtime_ref} status=not-run reason=declared-toolchain-incompatibility previous_go=${legacy_go} candidate_go=${candidate_go}"
+  fi
   component_expectation=absent
   if [[ ",${host_tags}," == *",with_ai,"* || ",${host_tags}," == *",with_all,"* ]]; then
     component_expectation=present
@@ -322,12 +354,14 @@ while IFS=$'\t' read -r host_id host_tags; do
 
   runtime_evidence=$(jq -c --arg host_id "${host_id}" --arg local "${runtime_repository}" \
     --arg staging "${runtime_staging}" --arg index "${runtime_index}" --arg child "${runtime_child}" \
+    --argjson previous_sdk_check "${legacy_runtime_result}" \
     --argjson compressed "${runtime_compressed}" --argjson uncompressed "${runtime_uncompressed}" \
     '.[$host_id] = {
       local_repository:$local,
       staging_reference:($staging | if length == 0 then null else . end),
       index_digest:$index,
       child_digest:$child,
+      previous_sdk_check:$previous_sdk_check,
       compressed_size:$compressed,
       uncompressed_size:$uncompressed
     }' <<<"${runtime_evidence}")
@@ -335,8 +369,12 @@ done < <(jq -r '.hosts[] | [.id, (.tags | join(","))] | @tsv' <<<"${ci_json}")
 
 if [[ $(jq -er '.release_state' <<<"${ci_json}") == ready ]]; then
   limits=$("${script_dir}/plugin-abi.sh" render size-limit "${arch}" plugin)
-  ((sdk_compressed <= $(jq -er '.sdk.compressed' <<<"${limits}"))) || die "${arch} SDK compressed image exceeds its ceiling"
-  ((sdk_uncompressed <= $(jq -er '.sdk.uncompressed' <<<"${limits}"))) || die "${arch} SDK uncompressed image exceeds its ceiling"
+  sdk_compressed_limit=$(jq -er '.sdk.compressed' <<<"${limits}")
+  sdk_uncompressed_limit=$(jq -er '.sdk.uncompressed' <<<"${limits}")
+  ((sdk_compressed <= sdk_compressed_limit)) ||
+    die "${arch} SDK compressed image exceeds its ceiling: actual=${sdk_compressed} limit=${sdk_compressed_limit} bytes"
+  ((sdk_uncompressed <= sdk_uncompressed_limit)) ||
+    die "${arch} SDK uncompressed image exceeds its ceiling: actual=${sdk_uncompressed} limit=${sdk_uncompressed_limit} bytes"
 fi
 
 if [[ ${stage} == true ]]; then
@@ -352,6 +390,10 @@ jq -S -n \
   --arg abi_manifest_digest "${abi_manifest_digest}" \
   --arg legacy_abi_id "${legacy_abi_id}" --arg legacy_sdk_index "${legacy_sdk_index}" \
   --arg legacy_sdk_child "${legacy_sdk_child}" --arg legacy_sdk_reference "${legacy_sdk_ref}" \
+  --argjson previous_runtime "$(jq '.runtime' <<<"${compatibility_json}")" \
+  --arg expectation "${legacy_expectation}" \
+  --arg previous_go "${legacy_go}" --arg candidate_go "${candidate_go}" \
+  --arg probe_sha256 "$(sha256_file "${work}/sdk-output/legacy-sdk-probe-${arch}.so")" \
   --arg sdk_local "${sdk_repository}" --arg sdk_staging "${sdk_staging}" \
   --arg sdk_index "${sdk_index}" --arg sdk_child "${sdk_child}" \
   --argjson sdk_compressed "${sdk_compressed}" --argjson sdk_uncompressed "${sdk_uncompressed}" \
@@ -360,7 +402,10 @@ jq -S -n \
    abi_manifest_digest:$abi_manifest_digest,
    packaging_revision:$packaging_revision,
    compatibility_probe:{abi_id:$legacy_abi_id,sdk_index_digest:$legacy_sdk_index,
-     sdk_child_digest:$legacy_sdk_child,sdk_reference:$legacy_sdk_reference},
+     sdk_child_digest:$legacy_sdk_child,sdk_reference:$legacy_sdk_reference,
+     previous_runtime:$previous_runtime, previous_runtime_load:"passed",
+     previous_go_version:$previous_go, candidate_go_version:$candidate_go,
+     candidate_expectation:$expectation, probe_sha256:$probe_sha256},
    sdk:{local_repository:$sdk_local,staging_reference:($sdk_staging | if length == 0 then null else . end),index_digest:$sdk_index,
         child_digest:$sdk_child,compressed_size:$sdk_compressed,uncompressed_size:$sdk_uncompressed},
    runtime:$runtime}
