@@ -6,6 +6,8 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/.." && pwd)
 # shellcheck source=scripts/lib.sh
 source "${script_dir}/lib.sh"
+# shellcheck source=scripts/rulego-module-identity.sh
+source "${script_dir}/rulego-module-identity.sh"
 
 lock=${PLUGIN_ABI_LOCK:-${repository_root}/plugin-abi.lock}
 
@@ -73,7 +75,7 @@ validate_lock() {
   jq -e . "${lock}" >/dev/null || die 'Plugin ABI lock is not valid JSON'
 
   jq -e '
-    def exact_keys($keys): ((keys_unsorted | sort) == ($keys | sort));
+    def exact_keys($expected_keys): ((keys_unsorted | sort) == ($expected_keys | sort));
     def nonempty: type == "string" and length > 0;
     def sha256: type == "string" and test("^[0-9a-f]{64}$");
     def digest: type == "string" and test("^sha256:[0-9a-f]{64}$");
@@ -125,7 +127,7 @@ validate_lock() {
      (.abi.rulego_core.version | endswith($root.abi.rulego_core.revision[0:12]))) and
     (.abi.module_graph | exact_keys(["list_sha256", "graph_sha256", "replacements"])) and
     (.abi.module_graph.list_sha256 | sha256) and (.abi.module_graph.graph_sha256 | sha256) and
-    .abi.module_graph.replacements == [] and
+    (.abi.module_graph.replacements | type == "array") and
     (.abi.build | exact_keys(["host_mode", "plugin_mode", "host_flags", "plugin_flags", "host_ldflags", "plugin_ldflags", "host_workspace"])) and
     .abi.build.host_mode == "exe" and .abi.build.plugin_mode == "plugin" and
     .abi.build.host_flags == ["-trimpath"] and
@@ -145,8 +147,8 @@ validate_lock() {
     (.distribution.recipe.manifest_path | startswith("/") and endswith(".json")) and
     (.distribution.recipe.reproducible_epoch | type == "number" and . == floor and . >= 0) and
     (.distribution.recipe.editor_payload | exact_keys(["repository", "version", "asset"])) and
-    .distribution.recipe.editor_payload.repository == $root.abi.rulego_server.repository and
-    .distribution.recipe.editor_payload.version == $root.abi.rulego_server.release_version and
+    (.distribution.recipe.editor_payload.repository | test("^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) and
+    (.distribution.recipe.editor_payload.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) and
     (.distribution.recipe.editor_payload.asset | exact_keys(["name", "sha256"])) and
     (.distribution.recipe.editor_payload.asset.name | test("^[A-Za-z0-9._-]+\\.tar\\.gz$")) and
     (.distribution.recipe.editor_payload.asset.sha256 | sha256) and
@@ -188,6 +190,7 @@ validate_lock() {
       (keys_unsorted | sort) == ([$root.distribution.hosts[].id] | sort)] | all) and
     ([.distribution.release.size_limits[].runtime[] | exact_keys(["compressed", "uncompressed"])] | all)
   ' "${lock}" >/dev/null || die 'Plugin ABI lock schema or values are invalid'
+  rulego_validate_core_source "${lock}" || die 'Plugin ABI core source mapping is invalid'
 
   local expected actual expected_recipe actual_recipe path digest file state
   expected=$(calculated_abi_id)
@@ -316,6 +319,12 @@ render_sdk_env() {
       ["SERVER_VERSION", (.rulego_server.release_version | ltrimstr("v"))],
       ["CORE_MODULE", .rulego_core.module],
       ["CORE_VERSION", .rulego_core.version],
+      ["CORE_SOURCE_MODULE", (.module_graph.replacements[0].source.module // "")],
+      ["CORE_SOURCE_VERSION", (.module_graph.replacements[0].source.version // "")],
+      ["CORE_SOURCE_REPOSITORY", (.module_graph.replacements[0].source.repository // "")],
+      ["CORE_SOURCE_REVISION", (.module_graph.replacements[0].source.revision // "")],
+      ["CORE_SOURCE_SUM", (.module_graph.replacements[0].source.sum // "")],
+      ["CORE_SOURCE_GOMOD_SUM", (.module_graph.replacements[0].source.goModSum // "")],
       ["HOST_MODE", .build.host_mode],
       ["PLUGIN_MODE", .build.plugin_mode],
       ["HOST_FLAGS", (.build.host_flags | join(" "))],
@@ -388,13 +397,13 @@ render_metadata() {
       "io.rulego.server.release": .abi.rulego_server.release_version,
       "io.rulego.server.revision": .abi.rulego_server.revision,
       "io.rulego.core.version": .abi.rulego_core.version,
-      "io.rulego.core.revision": .abi.rulego_core.revision,
+      "io.rulego.core.revision": (.abi.module_graph.replacements[0].source.revision // .abi.rulego_core.revision),
       "io.rulego.go.version": .abi.go.version,
       "io.rulego.libc.family": .abi.native.libc,
       "io.rulego.libc.minimum": .abi.native.minimum_version,
       "org.opencontainers.image.version": (if $variant == "plugin-sdk" then .abi_id else .abi.rulego_server.release_version + $host_suffix end),
       # The three OCI-standard annotations describe the source these bytes were compiled from, which
-      # is the upstream revision the lock records, not the commit of this packaging repository that
+      # is the server source revision the lock records, not the commit of this packaging repository that
       # ran the build. A per-commit value in the image config moves the child digest on every build,
       # so republishing an unchanged contract never compares equal and every rerun reads as a
       # conflict. Which commit packaged a release is recorded three times outside the bytes: the
@@ -402,7 +411,14 @@ render_metadata() {
       "org.opencontainers.image.source": .abi.rulego_server.repository,
       "org.opencontainers.image.revision": .abi.rulego_server.revision,
       "org.opencontainers.image.licenses": "Apache-2.0"
-    } + if $variant == "plugin-runtime" then {
+    } + if .abi.module_graph.replacements == [] then {} else {
+      "io.rulego.core.declared.revision": .abi.rulego_core.revision,
+      "io.rulego.core.source.module": .abi.module_graph.replacements[0].source.module,
+      "io.rulego.core.source.version": .abi.module_graph.replacements[0].source.version,
+      "io.rulego.core.source.repository": .abi.module_graph.replacements[0].source.repository,
+      "io.rulego.core.source.sum": .abi.module_graph.replacements[0].source.sum,
+      "io.rulego.core.source.go_mod_sum": .abi.module_graph.replacements[0].source.goModSum
+    } end + if $variant == "plugin-runtime" then {
       "io.rulego.host": $host_id,
       "io.rulego.host.tags": $host_tags
     } else {

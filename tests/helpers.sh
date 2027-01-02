@@ -1,5 +1,22 @@
 #!/usr/bin/env bash
 
+# Offline fixtures can use the OS temporary directory when the checkout is
+# read-only. Cleanup resolves both paths before removing one owned child.
+fixture_tmp_root() {
+  local root=${TMP_ROOT:-${repository_root}/tmp}
+  if [[ ${root} =~ ^[A-Za-z]: ]]; then root=$(cygpath -u "${root}"); fi
+  mkdir -p "${root}"
+  (cd -- "${root}" && pwd)
+}
+cleanup_fixture() {
+  local root=$1 child=$2 prefix=$3 resolved_root resolved_child
+  resolved_root=$(cd -- "${root}" && pwd) || return 1
+  resolved_child=$(cd -- "${child}" && pwd) || return 1
+  [[ ${resolved_child} == "${resolved_root}/${prefix}."* &&
+     $(dirname -- "${resolved_child}") == "${resolved_root}" ]] || return 1
+  rm -rf -- "${resolved_child}"
+}
+
 # Recompute the identity fields after a test mutates the lock. The production renderer
 # validates both digests, so a fixture that changes `.abi` or `.distribution.recipe`
 # without refreshing them is testing a lock the pipeline would reject.

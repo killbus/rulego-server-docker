@@ -6,9 +6,11 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/.." && pwd)
 cd "${repository_root}"
 
-mkdir -p "${repository_root}/tmp"
-test_root=$(mktemp -d "${repository_root}/tmp/plugin-build-helper.XXXXXX")
-trap 'rm -rf -- "${test_root}"' EXIT
+# shellcheck source=tests/helpers.sh
+source "${script_dir}/helpers.sh"
+test_tmp_base=$(fixture_tmp_root)
+test_root=$(mktemp -d "${test_tmp_base}/plugin-build-helper.XXXXXX")
+trap 'cleanup_fixture "${test_tmp_base}" "${test_root}" plugin-build-helper' EXIT
 mkdir -p "${test_root}/bin" "${test_root}/workspace" "${test_root}/host" "${test_root}/output"
 printf 'module example.com/plugin\n\ngo 1.25.0\n' >"${test_root}/workspace/go.mod"
 printf 'module github.com/rulego/rulego/server\n\ngo 1.25.0\n' >"${test_root}/host/go.mod"
@@ -108,6 +110,10 @@ case "$*" in
         printf 'github.com/rulego/rulego\tv1.2.3\tfalse\texample.com/core\tv1.2.3\th1:core\th1:core-mod\n'
         printf 'github.com/rulego/rulego/server\t\ttrue\t\t\t\t\n'
         ;;
+      fork|fork-binary-*)
+        printf 'example.com/plugin\t\ttrue\t\t\t\t\n'
+        cat "${fake_root}/host-modules.tsv"
+        ;;
     esac
     ;;
   'mod verify') printf 'all modules verified\n' ;;
@@ -122,6 +128,15 @@ case "$*" in
     printf '%s\n' "$2"
     printf '\tgo1.25.0\n'
     printf '\tdep\tgithub.com/rulego/rulego\tv1.2.3\n'
+    case $(cat "${fake_root}/mode") in
+      fork) cat "${fake_root}/core-replacement.txt" ;;
+      fork-binary-unrelated)
+        printf '\tdep\texample.com/unrelated\tv1.0.0\n'
+        cat "${fake_root}/core-replacement.txt"
+        ;;
+      fork-binary-wrong-sum) sed 's/h1:AAA/h1:CCC/' "${fake_root}/core-replacement.txt" ;;
+      fork-binary-missing) : ;;
+    esac
     printf '\tbuild\t-buildmode=plugin\n'
     printf '\tbuild\tCGO_ENABLED=1\n'
     printf '\tbuild\tGOARCH=amd64\n'
@@ -197,6 +212,27 @@ for mode in upgrade replacement content-drift gomod-drift; do
   grep -Fq 'host-owned module identity mismatch: github.com/rulego/rulego' "${test_root}/stderr"
   grep -Fq '  expected: version=v1.2.3' "${test_root}/stderr"
   grep -Fq '  actual: version=' "${test_root}/stderr"
+done
+
+# Keep the canonical declaration while independently checking the effective
+# source. All binary-negative cases use the matching selected dependency graph.
+fork_version=v0.0.0-20260101120000-aaaaaaaaaaaa
+fork_sum=h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+fork_mod_sum=h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=
+printf 'CORE_SOURCE_MODULE=github.com/example/rulego\nCORE_SOURCE_VERSION=%s\nCORE_SOURCE_SUM=%s\n' \
+  "${fork_version}" "${fork_sum}" >>"${test_root}/build.env"
+printf 'github.com/rulego/rulego\tv1.2.3\tfalse\tgithub.com/example/rulego\t%s\t%s\t%s\n' \
+  "${fork_version}" "${fork_sum}" "${fork_mod_sum}" >"${test_root}/host-modules.tsv"
+printf 'github.com/rulego/rulego/server\t\ttrue\t\t\t\t\n' >>"${test_root}/host-modules.tsv"
+printf '\t=>\tgithub.com/example/rulego\t%s\t%s\n' "${fork_version}" "${fork_sum}" >"${test_root}/core-replacement.txt"
+printf 'fork\n' >"${test_root}/mode"
+run_helper
+for mode in fork-binary-unrelated fork-binary-wrong-sum fork-binary-missing; do
+  printf '%s\n' "${mode}" >"${test_root}/mode"
+  if run_helper >"${test_root}/stdout" 2>"${test_root}/stderr"; then
+    printf 'expected binary identity %s to fail\n' "${mode}" >&2; exit 1
+  fi
+  grep -Fq 'plugin metadata has the wrong RuleGo Core identity' "${test_root}/stderr"
 done
 
 echo 'Plugin SDK helper filters host identities by requested package dependencies'

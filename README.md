@@ -41,6 +41,41 @@ ceilings. The locked Server source revision is the commit peeled from its
 formal release tag; the ABI ID additionally identifies the
 complete build contract, while an OCI digest identifies the resulting image.
 
+The Core module/import path and its source repository are independent identities.
+The default `.abi.module_graph.replacements: []` selects the declared Core. A
+maintained fork uses exactly one entry `{module, source}`, where `module` equals
+`.abi.rulego_core.module` and `source` contains `module`, `version`, `repository`,
+`revision`, `sum` and `goModSum`. The source must be a pinned remote GitHub module
+with a full Git revision and both canonical `h1` checksums. The source version
+follows stable tags or Go x/mod's five canonical pseudo-version
+forms, including applicable `+incompatible` suffixes; other prerelease tags are
+outside this source contract. Pseudo-version revisions match after removing that
+suffix. Preparation checks the
+actual selected replacement and server manifest against this record, then
+independently downloads the source and verifies its canonical module directive,
+Git origin, revision and checksums. Local, additional, incomplete or mismatched
+core mappings fail. The server tag and manifest hashes remain independent gates.
+
+The host and SDK compare the original module/version together with the effective
+replacement version and checksums. Binary metadata must associate the expected
+replacement with the Core dependency; a matching line under another dependency
+does not count. `io.rulego.core.version` identifies the original declaration,
+`io.rulego.core.revision` identifies the effective source, and fork-mode
+`io.rulego.core.declared.revision` preserves the original revision. The complete
+fork source record remains in the ABI manifest and is projected into the SDK
+environment and `io.rulego.core.source.*` labels. A changed core source still
+requires native ABI, member and composition verification before publication.
+The SDK environment names these fields `CORE_SOURCE_MODULE`, `CORE_SOURCE_VERSION`,
+`CORE_SOURCE_REPOSITORY`, `CORE_SOURCE_REVISION`, `CORE_SOURCE_SUM` and
+`CORE_SOURCE_GOMOD_SUM`; they are empty in the default mode. `CORE_MODULE` and
+`CORE_VERSION` continue to identify the original module and selected version.
+
+The editor has its own pinned GitHub repository, stable version and asset digest
+under `.distribution.recipe.editor_payload`; it can differ from the server.
+Release API, exact asset URL/digest, safe extraction and runtime payload checks
+still apply. Selecting an editor moves the recipe, and does not assert runtime
+compatibility or require the server and editor to share a source repository.
+
 The ownership chain is:
 
 ```text
@@ -299,6 +334,12 @@ then uploads module-list/graph hashes and native compiler/linker/libc measuremen
 It exits before generating an SDK context or ABI manifest and cannot stage or
 publish. Normal source preparation always checks exact graph equality, including in
 `measurement` state. A successful discovery run is not ABI or release evidence.
+
+In `measurement` state, size ceilings are null. Normal native
+verification still builds and reproduces the SDK and all three runtimes, runs the
+full runtime probes, and reports compressed and uncompressed sizes. That report
+provides the inputs for reviewed ceilings; this state cannot render public
+release tags or pass release validation.
 
 The lock is release-ready only after a maintainer reviews a successful
 candidate size report, records positive ceilings, and reruns the full matrix.

@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "abi_id": "abi-23e7659184e3d19d026ec7398ec59c3a70d4beac97296343d8de6c2e1f85741e",
-  "recipe_id": "recipe-f4d42a98b04090e65ba624ca656ab5f441ee02d5df060daec68f4cf79050a62f",
+  "recipe_id": "recipe-7c8d04731325ab60b622e87e86798321c093165c1ed96ca09b9a38231bb71ed3",
   "abi": {
     "go": {
       "version": "1.26.12",
@@ -143,15 +143,15 @@
         },
         {
           "path": "scripts/build-plugin-host",
-          "sha256": "79234ef0cfd6a5e467e38f13bdf13340b59b04b1e3084df1f73fa6e10566f7e1"
+          "sha256": "aabebca218b26c6d83d76513f8d8b339b20d1ef834c27bfe9f2effb3e80196d0"
         },
         {
           "path": "scripts/rulego-plugin-build",
-          "sha256": "3ddad6b24f4097e05c1ebf50540873c3d12cd377bf3696151b1434c7d7d70c59"
+          "sha256": "76a712475960b2a661bc5c6cc47caf04f6db14b586243b11236a1e15366a76b5"
         },
         {
           "path": "scripts/prepare-plugin-abi.sh",
-          "sha256": "8b9b3b4d494da4cf80effa10147328fe0c545932a303b0f1a12ff48ee9961773"
+          "sha256": "9fb70384e96ce3167235db4f137f5ec394f8a405a42129e44193f3ddf3e84bce"
         },
         {
           "path": "scripts/fetch-plugin-editor.sh",
@@ -159,7 +159,7 @@
         },
         {
           "path": "scripts/plugin-abi.sh",
-          "sha256": "5145706ca848ae7a9ac868e3bbc55ebbfb38f26a92c2f98de9945a7411a05ea5"
+          "sha256": "15560d43823a84d652ee0a753760c4a40b60abc44ef7d38eddf2e10d6e291929"
         },
         {
           "path": "scripts/plugin-abi-build.sh",
@@ -168,6 +168,10 @@
         {
           "path": "scripts/lib.sh",
           "sha256": "ed96b872b1dd4b491b0820ad43ddbc616df770fd3c006132f7b6d9682fa9685d"
+        },
+        {
+          "path": "scripts/rulego-module-identity.sh",
+          "sha256": "63b6468823f44209c3619b8c89ff652d45bf2a2a366affcf85f4401edc97ae5d"
         }
       ]
     },
@@ -204,28 +208,28 @@
       "size_limits": {
         "amd64": {
           "sdk": {
-            "compressed": 1345533910,
-            "uncompressed": 3390683185
+            "compressed": 1345535887,
+            "uncompressed": 3390721466
           },
           "runtime": {
             "plugin": {
               "compressed": 30618069,
-              "uncompressed": 70986461
+              "uncompressed": 70990765
             },
             "ai-plugin": {
               "compressed": 41155062,
-              "uncompressed": 97111754
+              "uncompressed": 97116058
             },
             "all-plugin": {
               "compressed": 92478538,
-              "uncompressed": 230222698
+              "uncompressed": 230227002
             }
           }
         },
         "arm64": {
           "sdk": {
-            "compressed": 1336062481,
-            "uncompressed": 3395851776
+            "compressed": 1336064457,
+            "uncompressed": 3395858705
           },
           "runtime": {
             "plugin": {

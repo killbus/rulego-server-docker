@@ -14,6 +14,20 @@ die() {
   printf 'error: %s\n' "$*" >&2
   exit 1
 }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/rulego-module-identity.sh
+source "${script_dir}/rulego-module-identity.sh"
+
+plugin_manifest_digest() {
+  local file=$1
+  if [[ -f ${file} ]]; then sha256sum "${file}" | awk '{print $1}'; else printf 'absent\n'; fi
+}
+assert_manifests_unchanged() {
+  [[ $(sha256sum "${host_source}/go.mod" | awk '{print $1}') == "${SERVER_GO_MOD_SHA256}" &&
+     $(sha256sum "${host_source}/go.sum" | awk '{print $1}') == "${SERVER_GO_SUM_SHA256}" ]] || die 'SDK RuleGo manifests changed during the build'
+  [[ $(plugin_manifest_digest "${plugin_source}/go.mod") == "${plugin_mod_sha}" &&
+     $(plugin_manifest_digest "${plugin_source}/go.sum") == "${plugin_sum_sha}" ]] || die 'plugin manifests changed during the build'
+}
 
 for command_name in go sha256sum awk; do
   command -v "${command_name}" >/dev/null 2>&1 || die "required command not found: ${command_name}"
@@ -21,6 +35,8 @@ done
 [[ -f ${manifest} && -f ${host_modules} && -f ${build_environment} ]] || die 'SDK ABI inputs are incomplete'
 [[ -f ${host_source}/go.mod && -f ${host_source}/go.sum ]] || die 'SDK RuleGo source is incomplete'
 [[ -f ${plugin_source}/go.mod ]] || die "plugin Go module is missing: ${plugin_source}"
+plugin_mod_sha=$(plugin_manifest_digest "${plugin_source}/go.mod")
+plugin_sum_sha=$(plugin_manifest_digest "${plugin_source}/go.sum")
 # shellcheck disable=SC1090
 source "${build_environment}"
 
@@ -67,6 +83,7 @@ go_env=(
 )
 
 (cd "${plugin_source}" && "${go_env[@]}" go mod download all)
+assert_manifests_unchanged
 # Build flags can affect package loading too (notably -buildvcs=false for a
 # read-only checkout), so dependency discovery must use the same locked flags.
 # Assigned by the validated, generated build.env.
@@ -76,8 +93,7 @@ dependency_modules=${work}/plugin-dependency-modules.txt
 (cd "${plugin_source}" && "${go_env[@]}" go list -deps "${plugin_flags[@]}" \
   -f '{{with .Module}}{{.Path}}{{end}}' "${plugin_package}" \
   | awk 'NF' | LC_ALL=C sort -u >"${dependency_modules}")
-module_identity_template='{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Main}}{{"\t"}}{{with .Replace}}{{.Path}}{{end}}{{"\t"}}{{with .Replace}}{{.Version}}{{end}}{{"\t"}}{{.Sum}}{{"\t"}}{{.GoModSum}}'
-(cd "${plugin_source}" && "${go_env[@]}" go list -m -f "${module_identity_template}" all \
+(cd "${plugin_source}" && "${go_env[@]}" go list -m -f "${rulego_module_identity_template}" all \
   | LC_ALL=C sort >"${work}/host-modules.tsv")
 awk -F '\t' -v dependency_file="${dependency_modules}" -v expected_file="${host_modules}" '
   function present(value) { return value == "" ? "<empty>" : value }
@@ -125,7 +141,8 @@ grep -Fq "go${GO_VERSION}" "${build_info}" || die 'plugin metadata has the wrong
 grep -Fq $'build\t-buildmode='"${PLUGIN_MODE}" "${build_info}" || die 'plugin metadata has the wrong build mode'
 grep -Fq $'build\tCGO_ENABLED='"${CGO_ENABLED}" "${build_info}" || die 'plugin metadata has the wrong CGO setting'
 grep -Fq $'build\tGOARCH='"${GOARCH}" "${build_info}" || die 'plugin metadata has the wrong architecture'
-grep -Fq $'dep\t'"${CORE_MODULE}"$'\t'"${CORE_VERSION}" "${build_info}" || die 'plugin metadata has the wrong RuleGo Core version'
+rulego_verify_binary_core "${build_info}" || die 'plugin metadata has the wrong RuleGo Core identity'
+assert_manifests_unchanged
 
 digest=$(sha256sum "${output}" | awk '{print $1}')
 printf '%s  %s\n' "${digest}" "$(basename -- "${output}")" >"${output}.sha256"

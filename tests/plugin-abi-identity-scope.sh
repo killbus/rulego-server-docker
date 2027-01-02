@@ -17,9 +17,11 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/.." && pwd)
 cd "${repository_root}"
 
-mkdir -p "${repository_root}/tmp"
-test_root=$(mktemp -d "${repository_root}/tmp/plugin-abi-identity-scope.XXXXXX")
-trap 'rm -rf -- "${test_root}"' EXIT
+# shellcheck source=tests/helpers.sh
+source "${script_dir}/helpers.sh"
+test_tmp_base=$(fixture_tmp_root)
+test_root=$(mktemp -d "${test_tmp_base}/plugin-abi-identity-scope.XXXXXX")
+trap 'cleanup_fixture "${test_tmp_base}" "${test_root}" plugin-abi-identity-scope' EXIT
 
 die() {
   printf '%s\n' "$1" >&2
@@ -55,6 +57,9 @@ probe() {
   local actual_abi actual_recipe actual_document
   jq "${filter}" plugin-abi.lock >"${test_root}/mutated.json" 2>"${test_root}/jq" ||
     die "probe rejected by jq: ${description}: $(cat "${test_root}/jq")"
+  if cmp -s <(jq -S -c . plugin-abi.lock) <(jq -S -c . "${test_root}/mutated.json"); then
+    die "probe did not change the lock: ${description}"
+  fi
   jq --arg id "$(canonical_abi_id "${test_root}/mutated.json")" \
     --arg recipe "$(canonical_recipe_id "${test_root}/mutated.json")" \
     '.abi_id = $id | .recipe_id = $recipe' \
