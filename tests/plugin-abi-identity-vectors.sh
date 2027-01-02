@@ -67,10 +67,10 @@ recipe_domain=tests/fixtures/plugin-abi-identity/recipe.canonical
 [[ -f ${domain} && -f ${recipe_domain} ]] ||
   die 'the frozen identity domains are missing'
 
-abi_id_v0=abi-23e7659184e3d19d026ec7398ec59c3a70d4beac97296343d8de6c2e1f85741e
-recipe_id_v0=recipe-7c8d04731325ab60b622e87e86798321c093165c1ed96ca09b9a38231bb71ed3
-lock_digest_v0=sha256:2b59550965d5010af9e617d14829dbf8573b2015c8f4edd9fc5c7c42243409f8
-manifest_digest_v0=sha256:f3c80eacccb7cbe27a21033d915412a7500b509a804f5985ec8c6817fd70e8d5
+abi_id_v0=abi-3edad177caf9d1d5d2b6f929c370be135db61f6348e0beca6fe0f80799157755
+recipe_id_v0=recipe-5d6a5a801f646725d0e8ef286bfdf5c7c2998fd9fe6fa81b7285a48cfb12d1fe
+lock_digest_v0=sha256:628e46f3f50cb0b006f3701df0e73884988bc8b5e73f9b4177ba5b60ffeeb027
+manifest_digest_v0=sha256:d1fbe3a5e6b04c5fe8de1879e1e4968040d10ef3277c70825862c4b3393fa8f8
 
 cmp -s <(canonical_abi_bytes plugin-abi.lock) "${domain}" ||
   die 'the shipped lock no longer canonicalizes to the frozen ABI domain'
@@ -153,80 +153,80 @@ vector release-measurement \
         .runtime[].compressed, .runtime[].uncompressed) = null' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:d27bb6bc81fe9514fc69a6232856dbf82fd826b4b14cf80f78b0a50a7ccbb75b \
+  sha256:d06ec9bc44b5ffc2cb1b6f55e0220fc4a7720e05a7f2797ed37ea5d18b1443bc \
   "${manifest_digest_v0}"
 vector amd64-runner \
   '.distribution.release.ci.runners.amd64 = "ubuntu-24.04-alt"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:a90fd179871182efdcb38b0042b1c0aa8c4de96311b78de2c0fc00f7257834c8 \
+  sha256:a9ed36332bd52fecdf8391bd76ba6fd7607feb7b6a235f7ea43c246786442f2f \
   "${manifest_digest_v0}"
 vector sdk-repository \
   '.distribution.release.sdk_image = "rulego-plugin-sdk-alt"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:c8e0aac11c995863d944652e273de3ee0de943d895ca60b0d72d24b2ac746332 \
+  sha256:c128a08a0658a0bd1f999e718ee53aa08004990c9393f608cc824d64e6426033 \
   "${manifest_digest_v0}"
 vector runtime-repository \
   '.distribution.release.runtime_image = "rulego-server-alt"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:b40c7ab5417c33f31c6c5b8ed28444ebb7c0891e70480e1caa62ee5f0a520ee4 \
+  sha256:d904b5fe309cc05488ced8271036527460c376fba4ded05b3a5eee341928e6bc \
   "${manifest_digest_v0}"
 vector previous-sdk-index \
   '.distribution.compatibility.previous_sdk.index_digest =
      "sha256:0000000000000000000000000000000000000000000000000000000000000001"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:99e0b887d8597abde4c104fdb55e7d8e4c182930666c2acaed7ba454213a2fb9 \
+  sha256:bc526f9adf9c1548f1032d4de889b7b133ac571ec3f67d20a0bc929c9a621852 \
   "${manifest_digest_v0}"
 
 # Recipe inputs: abi_id stays, recipe_id moves.
 vector embedded-manifest-path \
   '.distribution.recipe.manifest_path = "/other/plugin-abi.json"' \
   stable changes \
-  "${abi_id_v0}" recipe-480f41ed50460d8c98864d87182a0037199aa8728c15767cfd57755a6492dfb4 \
-  sha256:06c60c90da693c2b6e09ad81c5a52b5c00ac47e4424c63844f0f249cb38c8769 \
+  "${abi_id_v0}" recipe-47eec4a59f181a8c2568cecec120c7447dbe9bbf65e9d99ba0f7564b55d84b91 \
+  sha256:b2824a6770d165f4914868058feb60ce63d5e4074fec3ec463fe96c8209ea8d2 \
   "${manifest_digest_v0}"
 vector reproducible-epoch \
   '.distribution.recipe.reproducible_epoch = 1700000001' \
   stable changes \
-  "${abi_id_v0}" recipe-93ed6f3773d7803b26c4fdaeb8a020a5a0350923f0a132b5e6ab4e3aab31e82f \
-  sha256:92f503370bade6dfd6cab40f00dffa71e773323003b54293a514a2ca49519c33 \
+  "${abi_id_v0}" recipe-00edbdaeb3e62c008c3f01d6d82b73eb3a0c47fc25fa698be84d2aa86de6f201 \
+  sha256:2fb508b3192569347b0f476411f90ffc605f13b53ef050d4862db4ac173a3dca \
   "${manifest_digest_v0}"
 vector editor-asset-digest \
   '.distribution.recipe.editor_payload.asset.sha256 =
      "0000000000000000000000000000000000000000000000000000000000000001"' \
   stable changes \
-  "${abi_id_v0}" recipe-09a9c4c81170a15455d118f8a3c51758f192b592f8e42559397d24e56b6874d3 \
-  sha256:4f07ef37dd264cee968780f51df3c9ebb678da867b7f2e54184d49396051f106 \
+  "${abi_id_v0}" recipe-19b4c37105d94b9ec2f45a58e7bc3cc540f1752fa655df549beeac9facc1404a \
+  sha256:6b5ce1b16b8785f4ffce95f0e1661c674433e69c76506ad2509b4f615c2b623e \
   "${manifest_digest_v0}"
 
 # ABI inputs: abi_id moves, recipe_id stays.
 vector go-version '.abi.go.version = "1.25.1"' \
   changes stable \
-  abi-ca8bf26f70308855912cae3c972c31ee77aefe909d261b67531b59ef24a2950a "${recipe_id_v0}" \
-  sha256:aa3c57f292dcf01ff5fb0f3297584136842ab4189848f164a026ae4228542f72 \
-  sha256:61f19ba77c5167906e0d28a4f02f52e7072384fece36b3ef47cf4cfbb0abfa0a
+  abi-81c1a0090ce78a68c5bfdac22e32ef5a56a38f2b8336e0763424b329bf627d24 "${recipe_id_v0}" \
+  sha256:449697e07afb9312abe83abb5227677bc53c9cf08c9aaab415b7caa06c3f64f8 \
+  sha256:e208fbaa72245a8c3c30a37940d71114f2263acaf54cb74e829465e55ca974cf
 vector module-graph-list-digest \
   '.abi.module_graph.list_sha256 =
      "0000000000000000000000000000000000000000000000000000000000000001"' \
   changes stable \
-  abi-48a9a73c10d662245e3516288bcc35173d8db5976a41c2df19363d60ad4f435e "${recipe_id_v0}" \
-  sha256:d666343d0cda3e60804d805d2a5aab92ee3bb79fa5b9a5d9be432e435cfbc5dc \
-  sha256:50da5b3a4b09f6ef0eda7ed64576785d77fc5503f20f04584960bf3a4a9b6561
+  abi-7888cd0a937a218d7cdbd173a278ca77eaa41ff6b5d576ac433c980c3d943827 "${recipe_id_v0}" \
+  sha256:86b1a70675e5188b59b0e8303146e2f1a35ef5b0a186f843e6a9bbbf6ef2413d \
+  sha256:4dce58eb26bdd1b185c564e4d7ab8d5f0146ba791e3a9fb4d8b7528385442a8d
 vector server-revision \
   '.abi.rulego_server.revision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' \
   changes stable \
-  abi-6c205debc4d4221a3a0f1b417dc75eedb60c4c96bc419c9100579d60d68a32dc "${recipe_id_v0}" \
-  sha256:c234424c96363f57379e31ac1d5c33b0f6e3013a71d7c6284eaa7d4f781158ff \
-  sha256:6f6204bf5a96fe76f396a1b8dbeaa039c84d53d401d3af09eeb5fafa58444eb6
+  abi-a22e7b71cad49d0d7f839cd3466f62e05433573e3ed89db92113062ed8e778ec "${recipe_id_v0}" \
+  sha256:74674cd05cd76fc8efbe64f3a6584100a7e3394848e18b0a1d70b5fefed74d4e \
+  sha256:ffd985847cf20895f7c2e71c4fb4164109855a9a934c87b51b8fbfe2de4fc0eb
 vector core-revision \
   '.abi.rulego_core.revision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' \
   changes stable \
-  abi-9750aa2a3585b8e0db5d66e54b6905f67b5ae94e5e515079f1f1d48a59d8b086 "${recipe_id_v0}" \
-  sha256:ad42c2a1aeea54d80e9908ac8e15d82bb7e8ed471527141e9dc1f2beb8dc5a11 \
-  sha256:54d3c6c31cf52bfb4f3f422249f0fea32a055c9a8c4e969d657c5b7b2e84231d
+  abi-d14b9ae08005cfd92137e9cbc41de248369d02035d28956637953a46c91339ab "${recipe_id_v0}" \
+  sha256:20a37ea70ac56d0abc16758aacd489d4d4930fdd17514f5362603b507ec77506 \
+  sha256:51ab274f22bb1669183616cea8070c2011f52edaadba834618b407180c5687c7
 
 # The schema keeps distribution out of `.abi`; a lock that reintroduces any removed field is a
 # contract regression, not a harmless addition.
@@ -252,17 +252,18 @@ recipe_tag=${recipe_tag:0:12}
 name_revision=1111111111111111111111111111111111111111
 tags=$(PLUGIN_ABI_LOCK=${ready} PLUGIN_ABI_NAME_REVISION=${name_revision} \
   scripts/plugin-abi.sh render tags)
-jq -e --arg abi "${abi_id_v0}" --arg recipe "${recipe_tag}" '
+jq -e --arg abi "${abi_id_v0}" --arg recipe "${recipe_tag}" \
+  --arg version "$(jq -er '.abi.rulego_server.release_version' plugin-abi.lock)" '
   (keys | sort) == ["runtime","sdk"] and
   .sdk == ("rulego-plugin-sdk:" + $abi + "-r" + $recipe) and
   (.runtime | keys | sort) == ["ai-plugin","all-plugin","plugin"] and
   (.runtime | all(.[]; .canonical != null and .alias != null)) and
-  .runtime["plugin"].canonical == ("rulego-server:v1.1.0-plugin-r" + $recipe + "-111111111111") and
-  .runtime["plugin"].alias == "rulego-server:v1.1.0-plugin" and
-  .runtime["ai-plugin"].canonical == ("rulego-server:v1.1.0-ai-plugin-r" + $recipe + "-111111111111") and
-  .runtime["ai-plugin"].alias == "rulego-server:v1.1.0-ai-plugin" and
-  .runtime["all-plugin"].canonical == ("rulego-server:v1.1.0-all-plugin-r" + $recipe + "-111111111111") and
-  .runtime["all-plugin"].alias == "rulego-server:v1.1.0-all-plugin"
+  .runtime["plugin"].canonical == ("rulego-server:" + $version + "-plugin-r" + $recipe + "-111111111111") and
+  .runtime["plugin"].alias == ("rulego-server:" + $version + "-plugin") and
+  .runtime["ai-plugin"].canonical == ("rulego-server:" + $version + "-ai-plugin-r" + $recipe + "-111111111111") and
+  .runtime["ai-plugin"].alias == ("rulego-server:" + $version + "-ai-plugin") and
+  .runtime["all-plugin"].canonical == ("rulego-server:" + $version + "-all-plugin-r" + $recipe + "-111111111111") and
+  .runtime["all-plugin"].alias == ("rulego-server:" + $version + "-all-plugin")
 ' <<<"${tags}" >/dev/null || die 'the rendered tag plan is not one SDK plus three canonical/alias pairs'
 if grep -Fq 'latest-plugin' <<<"${tags}"; then
   die 'the tag plan invented a latest-plugin name'

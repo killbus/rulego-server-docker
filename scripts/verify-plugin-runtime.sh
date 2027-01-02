@@ -154,6 +154,14 @@ runtime_load() {
     grep -Eqi 'load plugin=.*error=' "${work}/runtime.log" \
       || die 'incompatible ABI probe was not rejected with a loader diagnostic'
     if [[ ${rejection} == go-package ]]; then
+      local rejection_state
+      rejection_state=$(docker inspect --format '{{json .State}}' "${container}")
+      jq -e '.Running == true and .ExitCode == 0 and .OOMKilled == false' \
+        <<<"${rejection_state}" >/dev/null ||
+        die 'previous SDK probe rejection requires a running, non-OOM runtime with zero exit code'
+      if grep -Eqi 'fatal error:|(^|[[:space:]])panic:|SIG(ABRT|SEGV|BUS|ILL)|runtime:.*abort|signal: aborted' "${work}/runtime.log"; then
+        die 'previous SDK probe rejection contains a fatal runtime diagnostic'
+      fi
       grep -Eqi 'plugin was built with a different version of package' "${work}/runtime.log" ||
         die 'previous SDK probe rejection was not a Go package/toolchain mismatch'
     fi

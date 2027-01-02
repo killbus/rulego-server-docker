@@ -52,7 +52,13 @@ case $1 in
   port) echo '127.0.0.1:12345' ;;
   inspect)
     if [[ $* == *'json .State'* ]]; then
-      printf '%s\n' '{"Running":false,"Status":"exited","ExitCode":2,"OOMKilled":false}'
+      if [[ -n ${FAKE_RUNTIME_STATE:-} ]]; then
+        printf '%s\n' "${FAKE_RUNTIME_STATE}"
+      elif [[ -n ${FAKE_NOT_READY:-} ]]; then
+        printf '%s\n' '{"Running":false,"Status":"exited","ExitCode":2,"OOMKilled":false}'
+      else
+        printf '%s\n' '{"Running":true,"Status":"running","ExitCode":0,"OOMKilled":false}'
+      fi
     elif [[ $* == *State.Running* ]]; then
       [[ -z ${FAKE_NOT_READY:-} ]] && echo true || echo false
     else echo 1; fi ;;
@@ -143,6 +149,24 @@ export FAKE_COMPONENTS='{"nodes":[]}'
 export PLUGIN_ABI_REJECTION_KIND=go-package
 export FAKE_LOAD_LOG='load plugin=probe error=plugin was built with a different version of package runtime'
 scripts/verify-plugin-runtime.sh reject image amd64 "${test_root}/plugin.so"
+for state in \
+  '{"Running":false,"ExitCode":0,"OOMKilled":false}' \
+  '{"Running":true,"ExitCode":2,"OOMKilled":false}' \
+  '{"Running":true,"ExitCode":0,"OOMKilled":true}' \
+  '{"Running":true,"ExitCode":0}' \
+  'null'; do
+  expect_failure 'requires a running, non-OOM runtime with zero exit code' env \
+    FAKE_RUNTIME_STATE="${state}" \
+    scripts/verify-plugin-runtime.sh reject image amd64 "${test_root}/plugin.so"
+done
+for diagnostic in 'fatal error: runtime: no plugin module data' 'panic: runtime abort' 'SIGABRT'; do
+  expect_failure 'contains a fatal runtime diagnostic' env \
+    FAKE_LOAD_LOG="${FAKE_LOAD_LOG}"$'\n'"${diagnostic}" \
+    scripts/verify-plugin-runtime.sh reject image amd64 "${test_root}/plugin.so"
+done
+# Generic loader rejection retains its existing scope.
+PLUGIN_ABI_REJECTION_KIND=loader FAKE_RUNTIME_STATE=null \
+  scripts/verify-plugin-runtime.sh reject image amd64 "${test_root}/plugin.so"
 export FAKE_LOAD_LOG='load plugin=probe error=permission denied'
 expect_failure 'not a Go package/toolchain mismatch' \
   scripts/verify-plugin-runtime.sh reject image amd64 "${test_root}/plugin.so"
@@ -205,17 +229,22 @@ for invalid_go in 'null' '""' '"1.26"'; do
 done
 expect_failure 'candidate has no valid Go toolchain version' policy_check incompatible \
   "${test_root}/predecessor.json" "${previous_abi}" "${abi}" ''
-expect_failure 'expectation must be load or incompatible' policy_check reject \
+expect_failure 'expectation must be load, incompatible or reject' policy_check unknown \
+  "${test_root}/predecessor.json" "${previous_abi}" "${abi}" "${candidate_go}"
+policy_check reject "${test_root}/same-go.json" "${previous_abi}" "${abi}" "${candidate_go}"
+expect_failure 'requires different ABI and the same Go toolchain' policy_check reject \
+  "${test_root}/same-go.json" "${previous_abi}" "${previous_abi}" "${candidate_go}"
+expect_failure 'requires different ABI and the same Go toolchain' policy_check reject \
   "${test_root}/predecessor.json" "${previous_abi}" "${abi}" "${candidate_go}"
 
 # Declared policy is mandatory and cannot silently default to a successful load.
-for expectation in load incompatible; do
+for expectation in load incompatible reject; do
   jq --arg value "${expectation}" '.distribution.compatibility.previous_sdk_expectation=$value' \
     plugin-abi.lock >"${test_root}/policy.json"
   PLUGIN_ABI_LOCK="${test_root}/policy.json" scripts/plugin-abi.sh render compatibility-sdk amd64 |
     jq -e --arg value "${expectation}" '.expectation == $value' >/dev/null
 done
-for expectation in reject fatal-no-plugin-module-data; do
+for expectation in unknown fatal-no-plugin-module-data; do
   jq --arg value "${expectation}" '.distribution.compatibility.previous_sdk_expectation=$value' \
     plugin-abi.lock >"${test_root}/policy.json"
   expect_failure 'schema or values are invalid' env PLUGIN_ABI_LOCK="${test_root}/policy.json" \

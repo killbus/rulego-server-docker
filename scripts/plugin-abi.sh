@@ -134,6 +134,8 @@ validate_lock() {
     .abi.build.plugin_flags == ["-trimpath", "-buildvcs=false"] and
     ((.abi.build.host_ldflags == [] and .abi.rulego_server.release_version == "v1.0.0") or
      .abi.build.host_ldflags == ["-X", ("github.com/rulego/rulego/server/internal/constants.ServerVersion=" +
+       (.abi.rulego_server.release_version | ltrimstr("v")))] or
+     .abi.build.host_ldflags == ["-X", ("github.com/rulego/rulego/server/internal/constants.BuildVersion=" +
        (.abi.rulego_server.release_version | ltrimstr("v")))]) and
     .abi.build.plugin_ldflags == [] and .abi.build.host_workspace == "off" and
     (.distribution | exact_keys(["hosts", "recipe", "compatibility", "release"])) and
@@ -159,7 +161,8 @@ validate_lock() {
     ([.distribution.recipe.files[].sha256 | sha256] | all) and
     (.distribution.compatibility | exact_keys(["previous_sdk", "previous_sdk_expectation", "previous_runtime"])) and
     (.distribution.compatibility.previous_sdk_expectation == "load" or
-     .distribution.compatibility.previous_sdk_expectation == "incompatible") and
+     .distribution.compatibility.previous_sdk_expectation == "incompatible" or
+     .distribution.compatibility.previous_sdk_expectation == "reject") and
     (.distribution.compatibility.previous_sdk |
       exact_keys(["abi_id", "repository", "index_digest", "children"])) and
     (.distribution.compatibility.previous_sdk.abi_id | test("^abi-[0-9a-f]{64}$")) and

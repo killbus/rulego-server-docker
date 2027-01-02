@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
-  "abi_id": "abi-23e7659184e3d19d026ec7398ec59c3a70d4beac97296343d8de6c2e1f85741e",
-  "recipe_id": "recipe-7c8d04731325ab60b622e87e86798321c093165c1ed96ca09b9a38231bb71ed3",
+  "abi_id": "abi-3edad177caf9d1d5d2b6f929c370be135db61f6348e0beca6fe0f80799157755",
+  "recipe_id": "recipe-5d6a5a801f646725d0e8ef286bfdf5c7c2998fd9fe6fa81b7285a48cfb12d1fe",
   "abi": {
     "go": {
       "version": "1.26.12",
@@ -65,11 +65,11 @@
       ]
     },
     "rulego_server": {
-      "repository": "https://github.com/rulego/rulego",
-      "release_version": "v1.1.0",
-      "revision": "ad83cf7206caa55ef289345f9020819a726d002c",
-      "go_mod_sha256": "28a5531fa6cd9ca0ab68cc92ff3d1275694d49a10ac42455f7630bea7fdf8560",
-      "go_sum_sha256": "f1a680b0b515f2d5433e90834123afbba5c3bdbe028d0dd251477e4514bd7449"
+      "repository": "https://github.com/killbus/rulego",
+      "release_version": "v1.1.1",
+      "revision": "644383c83826c5b569865ac0f31cdb9c6845d473",
+      "go_mod_sha256": "da967f02598aab97501edd2d5eee578c3cde3db7a6602f9ddebdd2a9811780d5",
+      "go_sum_sha256": "954a4a2a27f52bd10b48628514b553d13b09dda1a835c1831f7a360de8b02e59"
     },
     "rulego_core": {
       "module": "github.com/rulego/rulego",
@@ -77,9 +77,21 @@
       "revision": "db0fdebb43f4bca9a7118b5ff3f308b0ccbd676e"
     },
     "module_graph": {
-      "list_sha256": "3801fce49b4aefea6481dd24c80497700f7195db7af66aa66a248efd068cef52",
-      "graph_sha256": "72dd87a64765d23a125e5e3f6c6926a2e2af4e2e984fa945c20d4fcdbff3f49d",
-      "replacements": []
+      "list_sha256": "23c1f2244638db2cdc157b828d333d09eaae8ee0ed2e613edffa096aa9b1d15a",
+      "graph_sha256": "0ff1f7936a7035e41e724e4aebbbf584fd5172ab4d5481ec43b37b7c3363e2fa",
+      "replacements": [
+        {
+          "module": "github.com/rulego/rulego",
+          "source": {
+            "module": "github.com/killbus/rulego",
+            "version": "v0.0.0-20261231092201-a2aba1bc9e17",
+            "repository": "https://github.com/killbus/rulego",
+            "revision": "a2aba1bc9e179a250a335394a590ff1c7acec48b",
+            "sum": "h1:qNHmWxPQfMmGM14VWFfvInCTq9I4eHkMzkOxw1fngQE=",
+            "goModSum": "h1:C+5ohZtTIBNB4l1UY3aVLX+OKAXOHbryRn0I3+no8cs="
+          }
+        }
+      ]
     },
     "build": {
       "host_mode": "exe",
@@ -93,7 +105,7 @@
       ],
       "host_ldflags": [
         "-X",
-        "github.com/rulego/rulego/server/internal/constants.ServerVersion=1.1.0"
+        "github.com/rulego/rulego/server/internal/constants.BuildVersion=1.1.1"
       ],
       "plugin_ldflags": [],
       "host_workspace": "off"
@@ -159,15 +171,15 @@
         },
         {
           "path": "scripts/plugin-abi.sh",
-          "sha256": "15560d43823a84d652ee0a753760c4a40b60abc44ef7d38eddf2e10d6e291929"
+          "sha256": "6339ab94120ca6c4d41514d385e48f7a2fb61ced755796cac1baca19d6cfc089"
         },
         {
           "path": "scripts/plugin-abi-build.sh",
-          "sha256": "6a6b88eca403a010f602e0c3a1048f5eff911591fc6b190799a10444c0e9e685"
+          "sha256": "ecf5239f621765931ef3aee2e6749f5425302dd63e71d849b99062a49b11afd1"
         },
         {
           "path": "scripts/lib.sh",
-          "sha256": "ed96b872b1dd4b491b0820ad43ddbc616df770fd3c006132f7b6d9682fa9685d"
+          "sha256": "e5a15b8bcf421225d320c4652663e192c696f1ac6eeb027268004f3abc05709b"
         },
         {
           "path": "scripts/rulego-module-identity.sh",
@@ -177,21 +189,21 @@
     },
     "compatibility": {
       "previous_sdk": {
-        "abi_id": "abi-feccf60c9e5fb611b2fb5e71bb606943a1be39d356050eea74ffb025962a050f",
+        "abi_id": "abi-23e7659184e3d19d026ec7398ec59c3a70d4beac97296343d8de6c2e1f85741e",
         "repository": "ghcr.io/killbus/rulego-plugin-sdk",
-        "index_digest": "sha256:48d1dcace53eaf5bd1799b7531b94af54b5d239007dc6b2e09c59c8ed6fbb423",
+        "index_digest": "sha256:66c1922b29194a9596af8156a50e1cc6b9bef5a8a83f796350277169d22e1fcf",
         "children": {
-          "amd64": "sha256:f1ca9111cd441daead244f36edc8f5e2b47189d1532ff08c9c55046fcf10ee2b",
-          "arm64": "sha256:af1c898e9aed0b39ce61275d8a89c2f280315bdd1c4861746ab94234769fcd4d"
+          "amd64": "sha256:f380edbb26352e0a75e5ff6a27d6926932feb35ee41f548fd125bd87645c0779",
+          "arm64": "sha256:7e71316fd98680f7038952cce1bdbea7a0efb2fbaf7582f03754fcf386c1d0f8"
         }
       },
-      "previous_sdk_expectation": "incompatible",
+      "previous_sdk_expectation": "reject",
       "previous_runtime": {
         "repository": "ghcr.io/killbus/rulego-server",
-        "index_digest": "sha256:0a631893515a3dc0afe85b3d0f3579f6f22ff3e61fcd59120038a163f8b95f72",
+        "index_digest": "sha256:77e955312b133722609396e82add8a85821782d5000bbd9aa3b32eb75d104379",
         "children": {
-          "amd64": "sha256:c439c7cb90eb9713ad3256f82ffe6c5259b4ae97a2a8d76aec2c83f2ba2bfc82",
-          "arm64": "sha256:1e5394202f5a0f4b57370fe73c197a5326c91492c092edf5ffbbdb2658cddf75"
+          "amd64": "sha256:b2fcbc7117aeb53dcfe7d2b31a6ace7acb5bdf013d868d7cc3c49d163583f0a6",
+          "arm64": "sha256:10c0cca0aaf1edaadba07ce14b6e2585bcf6f0d62905dc332161d51bdb2fefd7"
         }
       }
     },
@@ -208,41 +220,41 @@
       "size_limits": {
         "amd64": {
           "sdk": {
-            "compressed": 1345535887,
-            "uncompressed": 3390721466
+            "compressed": 1345699425,
+            "uncompressed": 3391187873
           },
           "runtime": {
             "plugin": {
-              "compressed": 30618069,
-              "uncompressed": 70990765
+              "compressed": 30735706,
+              "uncompressed": 71347320
             },
             "ai-plugin": {
-              "compressed": 41155062,
-              "uncompressed": 97116058
+              "compressed": 41295786,
+              "uncompressed": 97534421
             },
             "all-plugin": {
-              "compressed": 92478538,
-              "uncompressed": 230227002
+              "compressed": 92625303,
+              "uncompressed": 230650461
             }
           }
         },
         "arm64": {
           "sdk": {
-            "compressed": 1336064457,
-            "uncompressed": 3395858705
+            "compressed": 1336227994,
+            "uncompressed": 3396325112
           },
           "runtime": {
             "plugin": {
-              "compressed": 28955861,
-              "uncompressed": 79176090
+              "compressed": 29067498,
+              "uncompressed": 79471845
             },
             "ai-plugin": {
-              "compressed": 36927426,
-              "uncompressed": 99658978
+              "compressed": 37066716,
+              "uncompressed": 100036357
             },
             "all-plugin": {
-              "compressed": 84508620,
-              "uncompressed": 226856866
+              "compressed": 84662941,
+              "uncompressed": 227235317
             }
           }
         }

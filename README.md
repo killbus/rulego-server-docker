@@ -304,7 +304,12 @@ request package-write permission nor move images between jobs.
 The previous-generation check declares its outcome in
 `.distribution.compatibility.previous_sdk_expectation`: `load` promises that
 the previous SDK probe loads, executes and survives restart on every candidate
-host. `incompatible` declares an unsupported predecessor whose pinned SDK
+host. `reject` requires different ABI identities and the same Go toolchain;
+each candidate must reject the old probe with a Go package mismatch while its
+component API remains ready. Evidence records `previous_sdk_check.status=rejected`,
+operation `reject` and reason `go-package` after the negative check succeeds.
+It does not skip the old probe or claim load compatibility.
+`incompatible` declares an unsupported predecessor whose pinned SDK
 manifest must identify both a different ABI and a different Go toolchain. The
 candidate does not load that historical probe; each host's evidence records
 `previous_sdk_check.status=not-run` with reason
@@ -313,18 +318,20 @@ Go versions. This declaration makes no claim about runtime rejection behavior.
 Go does not guarantee a recoverable error when loading a plugin built by a
 different toolchain.
 
-For either policy, the probe source, Go directive, core module and checksums
+For every policy, the probe source, Go directive, core module and checksums
 come from the pinned previous SDK. That probe must load, execute and survive
 restart on the pinned `previous_runtime`. Every candidate host still requires
 the new SDK probe to load, execute and survive restart, alongside the existing
 wrong-architecture, wrong-ABI and missing-libc checks. A compatible installation
 consists of a host and plugin set with matching ABI contracts.
 
-Host version injection is an ABI build input. New release lines require the
-exact `-X github.com/rulego/rulego/server/internal/constants.ServerVersion=<version>`
-flags in `.abi.build.host_ldflags`; the native gate checks both CLI and API
-reporting. Build time stays `unknown` so the build clock does not enter the bytes.
-The v1.0.0 baseline may retain its historical empty flags.
+Host version injection is an ABI build input. Select the version variable used
+by the locked server source: `BuildVersion`, or the legacy `ServerVersion`, in
+`github.com/rulego/rulego/server/internal/constants`. The exact `-X` assignment
+in `.abi.build.host_ldflags` must use the selected release version without its
+leading `v`; arbitrary linker flags are rejected. The native gate checks both
+CLI and API reporting. Build time stays `unknown` so the build clock does not
+enter the bytes. The v1.0.0 baseline may retain its historical empty flags.
 
 The verification workflow's `discover=true` mode runs
 `scripts/discover-plugin-abi.sh <arch>` on native runners using the lock's

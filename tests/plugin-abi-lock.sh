@@ -21,6 +21,45 @@ expect_failure() {
   fi
 }
 
+# These fixtures exercise the real validator with the selected release value.
+# The script is recipe-hashed, so refresh its fixture entry without changing
+# the checked-in lock while a source-selection change is being prepared.
+host_version_injection_cases() {
+  local fixture=${test_root}/host-version.json
+  local variable mutation script_sha
+  script_sha=$(sha256sum scripts/plugin-abi.sh | awk '{print $1}')
+  for variable in ServerVersion BuildVersion; do
+    jq --arg variable "${variable}" --arg script_sha "${script_sha}" '
+      .abi.build.host_ldflags = ["-X",
+        ("github.com/rulego/rulego/server/internal/constants." + $variable + "=" +
+          (.abi.rulego_server.release_version | ltrimstr("v")))] |
+      (.distribution.recipe.files[] | select(.path == "scripts/plugin-abi.sh").sha256) = $script_sha
+    ' plugin-abi.lock >"${fixture}"
+    refresh_identity "${fixture}"
+    PLUGIN_ABI_LOCK="${fixture}" scripts/plugin-abi.sh validate --candidate
+    printf 'PASS host version injection: %s\n' "${variable}"
+  done
+  for mutation in \
+    '.abi.build.host_ldflags[1] |= sub("=.*$"; "=wrong-version")' \
+    '.abi.build.host_ldflags[1] |= sub("BuildVersion"; "UnknownVersion")' \
+    '.abi.build.host_ldflags += ["-s"]' \
+    '.abi.build.host_ldflags = []'; do
+    jq "${mutation}" "${fixture}" >"${test_root}/bad-host-version.json"
+    refresh_identity "${test_root}/bad-host-version.json"
+    expect_failure "closed host version injection: ${mutation}" env \
+      PLUGIN_ABI_LOCK="${test_root}/bad-host-version.json" scripts/plugin-abi.sh validate --candidate
+    grep -Fq 'Plugin ABI lock schema or values are invalid' "${test_root}/stderr"
+    printf 'PASS host version injection rejected: %s\n' "${mutation}"
+  done
+  jq '.abi.rulego_server.release_version = "v1.0.0" | .abi.build.host_ldflags = []' \
+    "${fixture}" >"${test_root}/legacy-host-version.json"
+  refresh_identity "${test_root}/legacy-host-version.json"
+  PLUGIN_ABI_LOCK="${test_root}/legacy-host-version.json" scripts/plugin-abi.sh validate --candidate
+  printf 'PASS host version injection: legacy v1.0.0 empty flags\n'
+}
+
+host_version_injection_cases
+
 scripts/plugin-abi.sh validate --candidate
 
 # The file's layout is the output of `jq .`, not a hand-tuned arrangement, and nothing but this check keeps
@@ -53,14 +92,16 @@ metadata_sdk=$(scripts/plugin-abi.sh render metadata plugin-sdk amd64)
   exit 1
 }
 jq -e --arg revision "$(jq -er '.abi.rulego_server.revision' plugin-abi.lock)" \
+  --arg source "$(jq -er '.abi.rulego_server.repository' plugin-abi.lock)" \
   '."org.opencontainers.image.revision" == $revision and
-   ."org.opencontainers.image.source" == "https://github.com/rulego/rulego" and
+   ."org.opencontainers.image.source" == $source and
    ."org.opencontainers.image.licenses" == "Apache-2.0"' <<<"${metadata_sdk}" >/dev/null || {
   echo 'image annotations must name the source revision the lock records' >&2
   exit 1
 }
-jq -e '."io.rulego.abi.platform" == "linux/arm64" and ."io.rulego.server.release" == "v1.1.0" and
-  ."org.opencontainers.image.version" == "v1.1.0-plugin" and has("io.rulego.abi.platforms") == false' \
+jq -e --arg version "$(jq -er '.abi.rulego_server.release_version' plugin-abi.lock)" '
+  ."io.rulego.abi.platform" == "linux/arm64" and ."io.rulego.server.release" == $version and
+  ."org.opencontainers.image.version" == ($version + "-plugin") and has("io.rulego.abi.platforms") == false' \
   <<<"$(scripts/plugin-abi.sh render metadata plugin-runtime arm64 plugin)" >/dev/null
 grep -Fxq 'LINKER_COMMAND=ld' <(scripts/plugin-abi.sh render sdk-env amd64)
 grep -Fxq 'LINKER_IDENTITY=GNU\ ld' <(scripts/plugin-abi.sh render sdk-env amd64)
@@ -75,17 +116,20 @@ jq -e '.runtime_image == "rulego-server" and
     {"id":"all-plugin","tags":["with_all"],"tag_suffix":"-all-plugin"}
   ]' \
   <<<"$(scripts/plugin-abi.sh render ci)" >/dev/null
-jq -e '.rulego_server.release_version == "v1.1.0" and
-  .rulego_server.revision == "ad83cf7206caa55ef289345f9020819a726d002c" and
-  .rulego_core.version == "v1.0.1"' \
+jq -e --slurpfile expected plugin-abi.lock '
+  .rulego_server == $expected[0].abi.rulego_server and
+  .rulego_core == $expected[0].abi.rulego_core and
+  .module_graph == $expected[0].abi.module_graph and
+  .build == $expected[0].abi.build' \
   <<<"$(scripts/plugin-abi.sh render build amd64)" >/dev/null
 if scripts/plugin-abi.sh render sdk-env amd64 |
   grep -Eq '^(HOST_ID|HOST_TAGS|HOST_VARIANTS|SERVER_REVISION|PLUGIN_WORKSPACE)='; then
   echo 'sdk-env must not carry distribution identity' >&2
   exit 1
 fi
-jq -e '."io.rulego.host" == "ai-plugin" and
-  ."org.opencontainers.image.version" == "v1.1.0-ai-plugin"' \
+jq -e --arg version "$(jq -er '.abi.rulego_server.release_version' plugin-abi.lock)" '
+  ."io.rulego.host" == "ai-plugin" and
+  ."org.opencontainers.image.version" == ($version + "-ai-plugin")' \
   <<<"$(scripts/plugin-abi.sh render metadata plugin-runtime amd64 ai-plugin)" >/dev/null
 # The compatibility render is graded against whatever record the lock carries, not against digests copied
 # into this file. The record now rotates on its own, so a test that pinned its bytes would go red on every
@@ -216,15 +260,16 @@ jq '.distribution.release.state = "ready" |
 PLUGIN_ABI_LOCK=${ready} scripts/plugin-abi.sh validate --release
 tags=$(PLUGIN_ABI_LOCK=${ready} PLUGIN_ABI_NAME_REVISION=${name_revision} scripts/plugin-abi.sh render tags)
 recipe_tag=$(jq -er '.recipe_id | sub("^recipe-"; "") | .[0:12]' plugin-abi.lock)
-jq -e --arg abi_id "${abi_id}" --arg recipe "${recipe_tag}" '
+jq -e --arg abi_id "${abi_id}" --arg recipe "${recipe_tag}" \
+  --arg version "$(jq -er '.abi.rulego_server.release_version' plugin-abi.lock)" '
   .sdk == ("rulego-plugin-sdk:" + $abi_id + "-r" + $recipe) and
   .runtime == {
-    "plugin":    {canonical:("rulego-server:v1.1.0-plugin-r" + $recipe + "-111111111111"),
-                  alias:"rulego-server:v1.1.0-plugin"},
-    "ai-plugin": {canonical:("rulego-server:v1.1.0-ai-plugin-r" + $recipe + "-111111111111"),
-                  alias:"rulego-server:v1.1.0-ai-plugin"},
-    "all-plugin": {canonical:("rulego-server:v1.1.0-all-plugin-r" + $recipe + "-111111111111"),
-                   alias:"rulego-server:v1.1.0-all-plugin"}
+    "plugin":    {canonical:("rulego-server:" + $version + "-plugin-r" + $recipe + "-111111111111"),
+                  alias:("rulego-server:" + $version + "-plugin")},
+    "ai-plugin": {canonical:("rulego-server:" + $version + "-ai-plugin-r" + $recipe + "-111111111111"),
+                  alias:("rulego-server:" + $version + "-ai-plugin")},
+    "all-plugin": {canonical:("rulego-server:" + $version + "-all-plugin-r" + $recipe + "-111111111111"),
+                   alias:("rulego-server:" + $version + "-all-plugin")}
   }
 ' <<<"${tags}" >/dev/null
 
