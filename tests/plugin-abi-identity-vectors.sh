@@ -15,9 +15,11 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/.." && pwd)
 cd "${repository_root}"
 
-mkdir -p "${repository_root}/tmp"
-test_root=$(mktemp -d "${repository_root}/tmp/plugin-abi-identity-vectors.XXXXXX")
-trap 'rm -rf -- "${test_root}"' EXIT
+# shellcheck source=tests/helpers.sh
+source "${script_dir}/helpers.sh"
+test_tmp_base=$(fixture_tmp_root)
+test_root=$(mktemp -d "${test_tmp_base}/plugin-abi-identity-vectors.XXXXXX")
+trap 'cleanup_fixture "${test_tmp_base}" "${test_root}" plugin-abi-identity-vectors' EXIT
 
 die() {
   printf '%s\n' "$1" >&2
@@ -66,8 +68,8 @@ recipe_domain=tests/fixtures/plugin-abi-identity/recipe.canonical
   die 'the frozen identity domains are missing'
 
 abi_id_v0=abi-23e7659184e3d19d026ec7398ec59c3a70d4beac97296343d8de6c2e1f85741e
-recipe_id_v0=recipe-f4d42a98b04090e65ba624ca656ab5f441ee02d5df060daec68f4cf79050a62f
-lock_digest_v0=sha256:c1d500d35e9235bb888a261a8b3b0688bcfcc68e197b9b9d930bd97c0609a255
+recipe_id_v0=recipe-7c8d04731325ab60b622e87e86798321c093165c1ed96ca09b9a38231bb71ed3
+lock_digest_v0=sha256:2b59550965d5010af9e617d14829dbf8573b2015c8f4edd9fc5c7c42243409f8
 manifest_digest_v0=sha256:f3c80eacccb7cbe27a21033d915412a7500b509a804f5985ec8c6817fd70e8d5
 
 cmp -s <(canonical_abi_bytes plugin-abi.lock) "${domain}" ||
@@ -143,85 +145,87 @@ vector() {
 }
 
 # Distribution policy: neither identity moves, and the embedded document does not move either.
-vector release-ready \
-  '.distribution.release.state = "ready"
+# The Ready baseline becomes measurement with null ceilings;
+# the whole-lock non-noop assertion above prevents a vacuous policy vector.
+vector release-measurement \
+  '.distribution.release.state = "measurement"
      | (.distribution.release.size_limits[] | .sdk.compressed, .sdk.uncompressed,
-        .runtime[].compressed, .runtime[].uncompressed) = 1' \
+        .runtime[].compressed, .runtime[].uncompressed) = null' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:de57059dd46fee57b122ef79fa79aa5524883d8ba402e56cb0f84a58b425983e \
+  sha256:d27bb6bc81fe9514fc69a6232856dbf82fd826b4b14cf80f78b0a50a7ccbb75b \
   "${manifest_digest_v0}"
 vector amd64-runner \
   '.distribution.release.ci.runners.amd64 = "ubuntu-24.04-alt"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:0e11008f5c793bb86e26c0da187ccd5db9c8af2a428158987e08fde50bb79964 \
+  sha256:a90fd179871182efdcb38b0042b1c0aa8c4de96311b78de2c0fc00f7257834c8 \
   "${manifest_digest_v0}"
 vector sdk-repository \
   '.distribution.release.sdk_image = "rulego-plugin-sdk-alt"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:bc53debae46de8da7829e40f88636e4de4ab61d2db87605ad82e670c373e452d \
+  sha256:c8e0aac11c995863d944652e273de3ee0de943d895ca60b0d72d24b2ac746332 \
   "${manifest_digest_v0}"
 vector runtime-repository \
   '.distribution.release.runtime_image = "rulego-server-alt"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:410e7d6ffac048d9e6c9a9d71e730253f9f43363da9e28fd4aabd4f05574b430 \
+  sha256:b40c7ab5417c33f31c6c5b8ed28444ebb7c0891e70480e1caa62ee5f0a520ee4 \
   "${manifest_digest_v0}"
 vector previous-sdk-index \
   '.distribution.compatibility.previous_sdk.index_digest =
      "sha256:0000000000000000000000000000000000000000000000000000000000000001"' \
   stable stable \
   "${abi_id_v0}" "${recipe_id_v0}" \
-  sha256:ab9bf1e2e5a11ddde37a8b306ccf194b3f94988f76f44b0adffb824af1521ef9 \
+  sha256:99e0b887d8597abde4c104fdb55e7d8e4c182930666c2acaed7ba454213a2fb9 \
   "${manifest_digest_v0}"
 
 # Recipe inputs: abi_id stays, recipe_id moves.
 vector embedded-manifest-path \
   '.distribution.recipe.manifest_path = "/other/plugin-abi.json"' \
   stable changes \
-  "${abi_id_v0}" recipe-9dd964e319b13fcd20000a1b5a3cf09992d7a1dec46b250314f8e00fe5de245c \
-  sha256:840ee8618048a634eb486fadebcdf638313e9eb19a6f826e0d010307c32e2ffb \
+  "${abi_id_v0}" recipe-480f41ed50460d8c98864d87182a0037199aa8728c15767cfd57755a6492dfb4 \
+  sha256:06c60c90da693c2b6e09ad81c5a52b5c00ac47e4424c63844f0f249cb38c8769 \
   "${manifest_digest_v0}"
 vector reproducible-epoch \
   '.distribution.recipe.reproducible_epoch = 1700000001' \
   stable changes \
-  "${abi_id_v0}" recipe-33891fc700d2e385d7d4364850e9236534168b2feaf409d6cba8e2b1b48a5cf1 \
-  sha256:f8b27d84c74538fb51697ae3f16b8f065f1790233b63eddfbb461db92f9536aa \
+  "${abi_id_v0}" recipe-93ed6f3773d7803b26c4fdaeb8a020a5a0350923f0a132b5e6ab4e3aab31e82f \
+  sha256:92f503370bade6dfd6cab40f00dffa71e773323003b54293a514a2ca49519c33 \
   "${manifest_digest_v0}"
 vector editor-asset-digest \
   '.distribution.recipe.editor_payload.asset.sha256 =
      "0000000000000000000000000000000000000000000000000000000000000001"' \
   stable changes \
-  "${abi_id_v0}" recipe-7152a09a04b1656b50b54d678a9fd3632333de128ea5050ed5d3dd1654c2918e \
-  sha256:9379a4758a2ccf4b8f7bc8c3140b94b75805021c3d22beee6acc086428748bde \
+  "${abi_id_v0}" recipe-09a9c4c81170a15455d118f8a3c51758f192b592f8e42559397d24e56b6874d3 \
+  sha256:4f07ef37dd264cee968780f51df3c9ebb678da867b7f2e54184d49396051f106 \
   "${manifest_digest_v0}"
 
 # ABI inputs: abi_id moves, recipe_id stays.
 vector go-version '.abi.go.version = "1.25.1"' \
   changes stable \
   abi-ca8bf26f70308855912cae3c972c31ee77aefe909d261b67531b59ef24a2950a "${recipe_id_v0}" \
-  sha256:437557c42262fab9cc2a5ceca749a5695700cc8ef520d617ce3b94b216cbbe2d \
+  sha256:aa3c57f292dcf01ff5fb0f3297584136842ab4189848f164a026ae4228542f72 \
   sha256:61f19ba77c5167906e0d28a4f02f52e7072384fece36b3ef47cf4cfbb0abfa0a
 vector module-graph-list-digest \
   '.abi.module_graph.list_sha256 =
      "0000000000000000000000000000000000000000000000000000000000000001"' \
   changes stable \
   abi-48a9a73c10d662245e3516288bcc35173d8db5976a41c2df19363d60ad4f435e "${recipe_id_v0}" \
-  sha256:bf5491f8c4d71cc0a13833c45cb3a2ef6118d7c6bc0860aeefe0af02ff172cc5 \
+  sha256:d666343d0cda3e60804d805d2a5aab92ee3bb79fa5b9a5d9be432e435cfbc5dc \
   sha256:50da5b3a4b09f6ef0eda7ed64576785d77fc5503f20f04584960bf3a4a9b6561
 vector server-revision \
   '.abi.rulego_server.revision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' \
   changes stable \
   abi-6c205debc4d4221a3a0f1b417dc75eedb60c4c96bc419c9100579d60d68a32dc "${recipe_id_v0}" \
-  sha256:7acf87d4dc50a017c13e688c80423598eeb5e5c5a29d885892b7b8e224c6d9a9 \
+  sha256:c234424c96363f57379e31ac1d5c33b0f6e3013a71d7c6284eaa7d4f781158ff \
   sha256:6f6204bf5a96fe76f396a1b8dbeaa039c84d53d401d3af09eeb5fafa58444eb6
 vector core-revision \
   '.abi.rulego_core.revision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' \
   changes stable \
   abi-9750aa2a3585b8e0db5d66e54b6905f67b5ae94e5e515079f1f1d48a59d8b086 "${recipe_id_v0}" \
-  sha256:e6526ecf8b496680ae345832d9fdbe383a799f9b7747ba02a3f9422d329b5d7f \
+  sha256:ad42c2a1aeea54d80e9908ac8e15d82bb7e8ed471527141e9dc1f2beb8dc5a11 \
   sha256:54d3c6c31cf52bfb4f3f422249f0fea32a055c9a8c4e969d657c5b7b2e84231d
 
 # The schema keeps distribution out of `.abi`; a lock that reintroduces any removed field is a

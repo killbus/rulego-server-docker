@@ -17,6 +17,7 @@ for test_script in \
   "${script_dir}/plugin-abi-drivers.sh" \
   "${script_dir}/plugin-compatibility-policy.sh" \
   "${script_dir}/plugin-build-helper.sh" \
+  "${script_dir}/rulego-module-identity.sh" \
   "${script_dir}/plugin-image-contract.sh" \
   "${script_dir}/plugin-publication-policy.sh" \
   "${script_dir}/canonical-tag-allocatability.sh" \

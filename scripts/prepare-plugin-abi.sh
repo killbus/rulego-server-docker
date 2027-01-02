@@ -6,6 +6,8 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/.." && pwd)
 # shellcheck source=scripts/lib.sh
 source "${script_dir}/lib.sh"
+# shellcheck source=scripts/rulego-module-identity.sh
+source "${script_dir}/rulego-module-identity.sh"
 
 [[ $# == 1 || ( $# == 3 && $2 == --discover ) ]] ||
   die 'usage: scripts/prepare-plugin-abi.sh <amd64|arm64> [--discover <evidence-directory>]'
@@ -41,8 +43,6 @@ go_mod_sha=$(jq -er '.rulego_server.go_mod_sha256' <<<"${build_json}")
 go_sum_sha=$(jq -er '.rulego_server.go_sum_sha256' <<<"${build_json}")
 list_sha=$(jq -er '.module_graph.list_sha256' <<<"${build_json}")
 graph_sha=$(jq -er '.module_graph.graph_sha256' <<<"${build_json}")
-core_module=$(jq -er '.rulego_core.module' <<<"${build_json}")
-core_version=$(jq -er '.rulego_core.version' <<<"${build_json}")
 cgo_enabled=$(jq -er 'if .go.cgo_enabled then "1" else "0" end' <<<"${build_json}")
 goos=$(jq -er '.go.goos' <<<"${build_json}")
 host_workspace=$(jq -er '.build.host_workspace' <<<"${build_json}")
@@ -95,6 +95,7 @@ server_dir=${sdk_source}/server
 resolver_dir=${stage}/resolver
 mkdir -p "${resolver_dir}"
 cp -- "${server_dir}/go.mod" "${server_dir}/go.sum" "${resolver_dir}/"
+resolver_mod_sha=$(sha256_file "${resolver_dir}/go.mod")
 
 go_env=(
   "HOME=${stage}/home"
@@ -138,14 +139,22 @@ actual_list_sha=$(sha256_file "${context}/manifest/module-list.txt")
 actual_graph_sha=$(sha256_file "${context}/manifest/module-graph.txt")
 
 run_go "${resolver_dir}" list -m -json all >"${stage}/selected.json"
-jq -se 'map(select(.Replace != null)) == []' "${stage}/selected.json" >/dev/null \
-  || die 'RuleGo module graph contains an unexpected replacement'
-jq -se --arg module "${core_module}" --arg version "${core_version}" \
-  'any(.Path == $module and .Version == $version)' "${stage}/selected.json" >/dev/null \
-  || die 'RuleGo Core selection does not match the lock'
-module_identity_template='{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Main}}{{"\t"}}{{with .Replace}}{{.Path}}{{end}}{{"\t"}}{{with .Replace}}{{.Version}}{{end}}{{"\t"}}{{.Sum}}{{"\t"}}{{.GoModSum}}'
-run_go "${resolver_dir}" list -m -f "${module_identity_template}" all \
+rulego_verify_selected_core "${build_json}" "${stage}/selected.json" \
+  || die 'RuleGo Core selection or replacement does not match the lock'
+if [[ $(jq '.module_graph.replacements | length' <<<"${build_json}") == 1 ]]; then
+  run_go "${resolver_dir}" mod edit -json >"${stage}/server-module.json"
+  rulego_verify_core_manifest "${build_json}" "${stage}/server-module.json" \
+    || die 'RuleGo server manifest contains an unexpected replacement'
+  source_module=$(jq -er '.module_graph.replacements[0].source.module' <<<"${build_json}")
+  source_version=$(jq -er '.module_graph.replacements[0].source.version' <<<"${build_json}")
+  run_go "${resolver_dir}" mod download -json "${source_module}@${source_version}" >"${stage}/core-source.json"
+  rulego_verify_source_download "${build_json}" "${stage}/core-source.json" \
+    || die 'RuleGo Core source origin, revision, module or checksums do not match the lock'
+fi
+run_go "${resolver_dir}" list -m -f "${rulego_module_identity_template}" all \
   | LC_ALL=C sort >"${context}/manifest/host-modules.tsv"
+[[ $(sha256_file "${resolver_dir}/go.mod") == "${resolver_mod_sha}" ]] \
+  || die 'RuleGo resolver go.mod changed during module resolution'
 
 [[ $(sha256_file "${server_dir}/go.mod") == "${go_mod_sha}" ]] \
   || die 'RuleGo server go.mod changed during module resolution'
@@ -196,6 +205,7 @@ cp -- "${context}/manifest/plugin-abi.json" "${abi_manifest}"
 cp -- "${abi_manifest}" "${stage_root}/abi-manifest.json"
 install -m 0755 "${script_dir}/rulego-plugin-build" "${stage_root}/usr/local/bin/rulego-plugin-build"
 install -m 0755 "${script_dir}/build-plugin-host" "${stage_root}/usr/local/bin/build-plugin-host"
+install -m 0644 "${script_dir}/rulego-module-identity.sh" "${stage_root}/usr/local/bin/rulego-module-identity.sh"
 
 # The transparency log is a witness of the fetch, not a good that was fetched.
 # Which sumdb tiles a download caches is a function of how long the log is

@@ -12,6 +12,9 @@ die() {
   printf 'error: %s\n' "$*" >&2
   exit 1
 }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/rulego-module-identity.sh
+source "${script_dir}/rulego-module-identity.sh"
 
 [[ -f ${build_environment} && -f ${manifest} && -f ${editor_source}/index.html ]] || die 'Plugin ABI build inputs are incomplete'
 # shellcheck disable=SC1090
@@ -64,7 +67,9 @@ go version -m "${output_root}/rulego-server" >"${output_root}/rulego-server.buil
 grep -Fq "go${GO_VERSION}" "${output_root}/rulego-server.buildinfo" || die 'host metadata has the wrong Go version'
 grep -Fq $'build\tCGO_ENABLED='"${CGO_ENABLED}" "${output_root}/rulego-server.buildinfo" || die 'host metadata has the wrong CGO setting'
 grep -Fq $'build\tGOARCH='"${GOARCH}" "${output_root}/rulego-server.buildinfo" || die 'host metadata has the wrong architecture'
-grep -Fq $'dep\t'"${CORE_MODULE}"$'\t'"${CORE_VERSION}" "${output_root}/rulego-server.buildinfo" || die 'host metadata has the wrong RuleGo Core version'
+rulego_verify_binary_core "${output_root}/rulego-server.buildinfo" || die 'host metadata has the wrong RuleGo Core identity'
+[[ $(sha256sum "${source_root}/go.mod" | awk '{print $1}') == "${SERVER_GO_MOD_SHA256}" &&
+   $(sha256sum "${source_root}/go.sum" | awk '{print $1}') == "${SERVER_GO_SUM_SHA256}" ]] || die 'host manifests changed during the build'
 if [[ -n ${HOST_TAGS} ]]; then
   grep -Fq $'build\t-tags='"${HOST_TAGS}" "${output_root}/rulego-server.buildinfo" \
     || die 'host metadata has the wrong build tags'

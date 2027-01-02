@@ -8,9 +8,9 @@ cd "${repository_root}"
 # shellcheck source=tests/helpers.sh
 source "${script_dir}/helpers.sh"
 
-mkdir -p "${repository_root}/tmp"
-test_root=$(mktemp -d "${repository_root}/tmp/plugin-abi-lock.XXXXXX")
-trap 'rm -rf -- "${test_root}"' EXIT
+test_tmp_base=$(fixture_tmp_root)
+test_root=$(mktemp -d "${test_tmp_base}/plugin-abi-lock.XXXXXX")
+trap 'cleanup_fixture "${test_tmp_base}" "${test_root}" plugin-abi-lock' EXIT
 
 expect_failure() {
   local description=$1
@@ -151,7 +151,45 @@ mutate_and_fail 'duplicate target' '.abi.go.targets[1] = .abi.go.targets[0]'
 mutate_and_fail 'missing linker command' 'del(.abi.native.toolchains[0].linker_command)'
 mutate_and_fail 'compiler identity mismatch' '.abi.native.toolchains[0].cc = "clang"'
 mutate_recipe_and_fail 'mutable editor source' '.distribution.recipe.editor_payload.asset.sha256 = "latest"'
-mutate_recipe_and_fail 'editor release differs from host release' '.distribution.recipe.editor_payload.version = "v0.36.0"'
+mutate_recipe_and_fail 'editor is not a stable release' '.distribution.recipe.editor_payload.version = "v0.36.0-rc1"'
+mutate_recipe_and_fail 'editor repository is not GitHub' '.distribution.recipe.editor_payload.repository = "file:///editor"'
+# Editor source selection is independently pinned and does not move the ABI.
+jq '.distribution.recipe.editor_payload.repository = "https://github.com/example/editor" |
+  .distribution.recipe.editor_payload.version = "v0.36.0"' plugin-abi.lock >"${test_root}/editor.json"
+refresh_recipe_id "${test_root}/editor.json"
+PLUGIN_ABI_LOCK="${test_root}/editor.json" scripts/plugin-abi.sh validate --candidate
+[[ $(PLUGIN_ABI_LOCK="${test_root}/editor.json" scripts/plugin-abi.sh render id) == "${abi_id}" ]]
+
+fork=${test_root}/fork.json
+jq '.abi.module_graph.replacements=[{module:.abi.rulego_core.module,
+  source:{module:"github.com/example/rulego",
+    version:"v0.0.0-20260101120000-aaaaaaaaaaaa",
+    repository:"https://github.com/example/rulego",revision:("a"*40),
+    sum:("h1:"+("A"*43)+"="),goModSum:("h1:"+("A"*43)+"=")}}]' \
+  plugin-abi.lock >"${fork}"
+refresh_abi_id "${fork}"
+PLUGIN_ABI_LOCK="${fork}" scripts/plugin-abi.sh validate --candidate
+[[ $(PLUGIN_ABI_LOCK="${fork}" scripts/plugin-abi.sh render id) != "${abi_id}" ]]
+jq -e --arg declared "$(jq -er '.abi.rulego_core.revision' plugin-abi.lock)" '
+  ."io.rulego.core.revision" == ("a"*40) and
+  ."io.rulego.core.declared.revision" == $declared and
+  ."io.rulego.core.source.module" == "github.com/example/rulego" and
+  ."io.rulego.core.source.version" == "v0.0.0-20260101120000-aaaaaaaaaaaa"
+  ' <<<"$(PLUGIN_ABI_LOCK="${fork}" scripts/plugin-abi.sh render metadata plugin-sdk amd64)" >/dev/null
+grep -Fxq 'CORE_SOURCE_REVISION=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  <(PLUGIN_ABI_LOCK="${fork}" scripts/plugin-abi.sh render sdk-env amd64)
+for mutation in \
+  '.abi.module_graph.replacements[0].extra=true' \
+  '.abi.module_graph.replacements[0].source.extra=true' \
+  'del(.abi.module_graph.replacements[0].source.sum)' \
+  '.abi.module_graph.replacements[0].module="example.com/other"' \
+  '.abi.module_graph.replacements[0].source.module="../local"' \
+  '.abi.module_graph.replacements += .abi.module_graph.replacements'; do
+  jq "${mutation}" "${fork}" >"${test_root}/bad-fork.json"
+  refresh_abi_id "${test_root}/bad-fork.json"
+  expect_failure "closed source mapping: ${mutation}" env PLUGIN_ABI_LOCK="${test_root}/bad-fork.json" \
+    scripts/plugin-abi.sh validate --candidate
+done
 # The core version is either a formal release tag or a pseudo-version that
 # carries the pinned revision prefix; anything else must not validate.
 mutate_and_fail 'core version is neither a tag nor revision-prefixed' \

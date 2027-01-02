@@ -7,9 +7,11 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/.." && pwd)
 cd "${repository_root}"
 
-mkdir -p "${repository_root}/tmp"
-test_root=$(mktemp -d "${repository_root}/tmp/prepare-plugin-abi.XXXXXX")
-trap 'rm -rf -- "${test_root}"' EXIT
+# shellcheck source=tests/helpers.sh
+source "${script_dir}/helpers.sh"
+test_tmp_base=$(fixture_tmp_root)
+test_root=$(mktemp -d "${test_tmp_base}/prepare-plugin-abi.XXXXXX")
+trap 'cleanup_fixture "${test_tmp_base}" "${test_root}" prepare-plugin-abi' EXIT
 mkdir -p "${test_root}/bin" "${test_root}/source/server" "${test_root}/build" "${test_root}/editor"
 printf '<html>locked editor</html>\n' >"${test_root}/editor/index.html"
 
@@ -97,12 +99,18 @@ case "$*" in
   'list -m all') cat "${fake_root}/module-list.txt" ;;
   'mod graph') cat "${fake_root}/module-graph.txt" ;;
   'list -m -json all')
+    if [[ -f ${fake_root}/fork-selected.json ]]; then cat "${fake_root}/fork-selected.json"; exit; fi
     printf '{"Path":"github.com/rulego/rulego/server","Main":true}\n'
     printf '{"Path":"github.com/rulego/rulego","Version":"%s"}\n' "${core_version}"
     ;;
   list\ -m\ -f*' all')
-    printf 'github.com/rulego/rulego\t%s\tfalse\t\t\th1:module\th1:gomod\n' "${core_version}"
-    printf 'github.com/rulego/rulego/server\t\ttrue\t\t\t\t\n'
+    printf '%s\n' "$*" >"${fake_root}/module-identity-invocation"
+    if [[ -f ${fake_root}/fork-modules.tsv ]]; then
+      cat "${fake_root}/fork-modules.tsv"
+    else
+      printf 'github.com/rulego/rulego\t%s\tfalse\t\t\th1:module\th1:gomod\n' "${core_version}"
+      printf 'github.com/rulego/rulego/server\t\ttrue\t\t\t\t\n'
+    fi
     # Any command that resolves modules can re-open the transparency log, so
     # the last one must be able to re-create the witness. Without this the
     # ordering guard for the pruning boundary would only detect a moved line
@@ -110,6 +118,11 @@ case "$*" in
     mkdir -p "${GOMODCACHE:?}/cache/download/sumdb/sum.golang.org/tile/8/1/x001"
     printf 'tile\n' >"${GOMODCACHE:?}/cache/download/sumdb/sum.golang.org/tile/8/1/x001/074"
     printf 'late\n' >>"${fake_root}/sumdb-reopened"
+    ;;
+  'mod edit -json') cat "${fake_root}/fork-manifest.json" ;;
+  'mod download -json '*)
+    printf '%s\n' "$*" >"${fake_root}/source-download-invocation"
+    cat "${fake_root}/fork-download.json"
     ;;
   *) printf 'unexpected fake go invocation: %s\n' "$*" >&2; exit 2 ;;
 esac
@@ -160,6 +173,7 @@ cmp -s "${test_root}/source/server/go.sum" "${output}/stage-root/opt/rulego/sour
 [[ -f ${output}/runtime/editor/index.html ]]
 [[ -x ${output}/stage-root/usr/local/bin/rulego-plugin-build ]]
 [[ -x ${output}/stage-root/usr/local/bin/build-plugin-host ]]
+[[ -f ${output}/stage-root/usr/local/bin/rulego-module-identity.sh ]]
 [[ -f ${output}/stage-root/abi-manifest.json ]]
 [[ -f ${output}/stage-root/usr/share/rulego/plugin-abi.json ]]
 cmp -s "${output}/stage-root/abi-manifest.json" "${output}/stage-root/usr/share/rulego/plugin-abi.json"
@@ -354,5 +368,62 @@ for staged in stage-root gomodcache-root; do
     assert_staged "${prepared}/plugin-abi/${staged}"
   done
 done
+
+# Exact fork mode stages the same canonical module with effective source sums.
+# Source expectations are locked independently of the selected-module fixture.
+fork_module=github.com/example/rulego
+fork_version=v0.0.0-20260101120000-aaaaaaaaaaaa
+fork_revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+fork_sum=h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+fork_mod_sum=h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=
+printf '\nrequire github.com/rulego/rulego %s\nreplace github.com/rulego/rulego => %s %s\n' \
+  "${core_version}" "${fork_module}" "${fork_version}" >>"${test_root}/source/server/go.mod"
+printf 'module github.com/rulego/rulego\n\ngo 1.20\n' >"${test_root}/fork.go.mod"
+printf 'github.com/rulego/rulego %s => %s %s\ngithub.com/rulego/rulego/server\n' \
+  "${core_version}" "${fork_module}" "${fork_version}" >"${test_root}/module-list.txt"
+jq --arg mod "$(sha256sum "${test_root}/source/server/go.mod" | awk '{print $1}')" \
+  --arg list "$(sha256sum "${test_root}/module-list.txt" | awk '{print $1}')" \
+  --arg module "${fork_module}" --arg version "${fork_version}" --arg revision "${fork_revision}" \
+  --arg sum "${fork_sum}" --arg gomod "${fork_mod_sum}" '
+  .abi.rulego_server.go_mod_sha256=$mod | .abi.module_graph.list_sha256=$list |
+  .abi.module_graph.replacements=[{module:.abi.rulego_core.module,
+    source:{module:$module,version:$version,revision:$revision,
+      repository:("https://"+$module),sum:$sum,goModSum:$gomod}}]
+  ' "${test_root}/lock.json" >"${test_root}/fork-lock.json"
+refresh_abi_id "${test_root}/fork-lock.json"
+fork_config=$(jq '.abi' "${test_root}/fork-lock.json")
+jq -n --argjson config "${fork_config}" '
+  {Path:"github.com/rulego/rulego/server",Main:true},
+  {Path:$config.rulego_core.module,Version:$config.rulego_core.version,
+   Replace:($config.module_graph.replacements[0].source|
+     {Path:.module,Version:.version,Sum:.sum,GoModSum:.goModSum})}
+  ' >"${test_root}/fork-selected.json"
+jq -n --argjson config "${fork_config}" '
+  {Replace:[{Old:{Path:$config.rulego_core.module},
+    New:($config.module_graph.replacements[0].source|{Path:.module,Version:.version})}]}
+  ' >"${test_root}/fork-manifest.json"
+jq -n --argjson config "${fork_config}" --arg gomod "${test_root}/fork.go.mod" '
+  $config.module_graph.replacements[0].source |
+  {Path:.module,Version:.version,Sum:.sum,GoModSum:.goModSum,GoMod:$gomod,
+    Origin:{VCS:"git",URL:.repository,Hash:.revision}}
+  ' >"${test_root}/fork-download.json"
+printf 'github.com/rulego/rulego\t%s\tfalse\t%s\t%s\t%s\t%s\n' \
+  "${core_version}" "${fork_module}" "${fork_version}" "${fork_sum}" "${fork_mod_sum}" >"${test_root}/fork-modules.tsv"
+printf 'github.com/rulego/rulego/server\t\ttrue\t\t\t\t\n' >>"${test_root}/fork-modules.tsv"
+RUN_LOCK="${test_root}/fork-lock.json" run_prepare >/dev/null
+cmp "${test_root}/fork-modules.tsv" "${output}/manifest/host-modules.tsv"
+grep -Fqx "mod download -json ${fork_module}@${fork_version}" "${test_root}/source-download-invocation"
+grep -Fq '{{with .Replace}}{{.Sum}}{{end}}' "${test_root}/module-identity-invocation"
+grep -Fq '{{with .Replace}}{{.GoModSum}}{{end}}' "${test_root}/module-identity-invocation"
+grep -Fqx "CORE_SOURCE_MODULE=${fork_module}" "${output}/manifest/build.env"
+cmp "${test_root}/source/server/go.mod" "${output}/stage-root/opt/rulego/source/server/go.mod"
+printf 'preserve\n' >"${output}/sentinel"
+cp "${test_root}/fork-download.json" "${test_root}/fork-download.good"
+run_fork_prepare() { RUN_LOCK="${test_root}/fork-lock.json" run_prepare; }
+for mutation in '.Sum="h1:wrong"' '.Origin.URL="https://github.com/other/rulego"' 'del(.Origin)'; do
+  jq "${mutation}" "${test_root}/fork-download.good" >"${test_root}/fork-download.json"
+  expect_atomic_failure 'independent fork source mismatch' run_fork_prepare
+done
+cp "${test_root}/fork-download.good" "${test_root}/fork-download.json"
 
 echo 'Plugin ABI source preparation and atomic failure passed'
