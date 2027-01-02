@@ -101,6 +101,7 @@ cat >"${test_root}/previous-check/verify-plugin-runtime.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 printf '%s\n' "$@" >"${FAKE_PREVIOUS_CALLS}"
+printf '%s\n' "${PLUGIN_ABI_REJECTION_KIND:-}" >"${FAKE_PREVIOUS_CALLS}.rejection"
 if [[ ${FAKE_PREVIOUS_FAILURE:-false} == true ]]; then
   echo 'simulated previous load failure' >&2
   exit 23
@@ -113,6 +114,7 @@ previous_host_check() {
     script_dir=$1 legacy_expectation=$2 work=$1
     arch=amd64 host_id=plugin runtime_ref=pinned-candidate
     legacy_go=1.25.12 candidate_go=1.26.12
+    if [[ ${legacy_expectation} == reject ]]; then legacy_go=${candidate_go}; fi
     log() { printf "%s\n" "$*" >&2; }
     source "${script_dir}/branch.sh"
     printf "%s\n" "${legacy_runtime_result}"
@@ -134,6 +136,18 @@ jq -e '. == {status:"passed",operation:"load-invoke-restart"}' "${test_root}/pre
 FAKE_PREVIOUS_FAILURE=true expect_failure 'simulated previous load failure' previous_host_check load
 [[ ! -s ${test_root}/stdout ]] || {
   echo 'failed predecessor load emitted a successful result' >&2
+  exit 1
+}
+previous_host_check reject >"${test_root}/previous-check/result"
+printf '%s\n' reject pinned-candidate amd64 \
+  "${test_root}/previous-check/sdk-output/legacy-sdk-probe-amd64.so" >"${test_root}/previous-check/expected"
+cmp "${test_root}/previous-check/expected" "${test_root}/previous-check/calls"
+grep -Fxq go-package "${test_root}/previous-check/calls.rejection"
+jq -e '. == {status:"rejected",operation:"reject",reason:"go-package"}' \
+  "${test_root}/previous-check/result" >/dev/null
+FAKE_PREVIOUS_FAILURE=true expect_failure 'simulated previous load failure' previous_host_check reject
+[[ ! -s ${test_root}/stdout ]] || {
+  echo 'failed predecessor rejection emitted a successful result' >&2
   exit 1
 }
 if grep -Eq 'legacy_sdk_ref=.*rulego-plugin-sdk:|compatibility\.previous_sdk\.repository.*:' scripts/plugin-abi-build.sh; then

@@ -211,8 +211,8 @@ assert_reproducible_tree() {
 
 assert_previous_sdk_policy() {
   local expectation=$1 manifest=$2 previous_abi=$3 candidate_abi=$4 candidate_go=$5 previous_go
-  [[ ${expectation} == load || ${expectation} == incompatible ]] \
-    || die 'previous SDK expectation must be load or incompatible'
+  [[ ${expectation} == load || ${expectation} == incompatible || ${expectation} == reject ]] \
+    || die 'previous SDK expectation must be load, incompatible or reject'
   jq -e --arg abi "${previous_abi}" '.abi_id == $abi' "${manifest}" >/dev/null \
     || die 'previous SDK manifest identity differs from pinned ABI'
   previous_go=$(jq -er '.abi.go.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' "${manifest}") \
@@ -224,6 +224,10 @@ assert_previous_sdk_policy() {
     # runtime rejection claim. Known cross-toolchain bytes are never loaded.
     [[ ${previous_abi} != "${candidate_abi}" && ${previous_go} != "${candidate_go}" ]] \
       || die 'incompatible predecessor requires different ABI and Go toolchain'
+  fi
+  if [[ ${expectation} == reject ]]; then
+    [[ ${previous_abi} != "${candidate_abi}" && ${previous_go} == "${candidate_go}" ]] \
+      || die 'rejected predecessor requires different ABI and the same Go toolchain'
   fi
 }
 

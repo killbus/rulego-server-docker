@@ -39,6 +39,8 @@ jq \
   --arg graph "$(sha256sum "${test_root}/module-graph.txt" | awk '{print $1}')" '
     .abi.rulego_server.go_mod_sha256 = $mod |
     .abi.rulego_server.go_sum_sha256 = $sum |
+    # This first fake resolver is canonical; fork mode is exercised below.
+    .abi.module_graph.replacements = [] |
     .abi.module_graph.list_sha256 = $list |
     .abi.module_graph.graph_sha256 = $graph
   ' plugin-abi.lock >"${test_root}/lock-with-stale-id.json"

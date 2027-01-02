@@ -320,6 +320,11 @@ while IFS=$'\t' read -r host_id host_tags; do
   if [[ ${legacy_expectation} == load ]]; then
     "${script_dir}/verify-plugin-runtime.sh" load "${runtime_ref}" "${arch}" "${work}/sdk-output/legacy-sdk-probe-${arch}.so"
     legacy_runtime_result='{"status":"passed","operation":"load-invoke-restart"}'
+  elif [[ ${legacy_expectation} == reject ]]; then
+    PLUGIN_ABI_REJECTION_KIND=go-package \
+      "${script_dir}/verify-plugin-runtime.sh" reject "${runtime_ref}" "${arch}" "${work}/sdk-output/legacy-sdk-probe-${arch}.so"
+    legacy_runtime_result='{"status":"rejected","operation":"reject","reason":"go-package"}'
+    log "previous-sdk-check arch=${arch} host=${host_id} image=${runtime_ref} status=rejected reason=go-package previous_go=${legacy_go} candidate_go=${candidate_go}"
   else
     legacy_runtime_result='{"status":"not-run","reason":"declared-toolchain-incompatibility"}'
     log "previous-sdk-check arch=${arch} host=${host_id} image=${runtime_ref} status=not-run reason=declared-toolchain-incompatibility previous_go=${legacy_go} candidate_go=${candidate_go}"
